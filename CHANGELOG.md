@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.4
+
+- Kit 2.7.0: no third line in the header. The state stands beside the big figure, not on a third line.
+
 ## 1.4.3
 
 - The open popup keeps its place when a label on the bar (this widget's or a neighbour's) changes
