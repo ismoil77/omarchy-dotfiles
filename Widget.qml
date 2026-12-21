@@ -204,7 +204,8 @@ Panel {
     // Omarchy 4.5: `text` is a single icon glyph; the counts go in `labelText`.
     text: Model.icon(root.info)
     labelText: root.vertical ? "" : Model.barLabel(root.info)
-    slotSize: root.vertical || labelText === "" ? Style.bar.iconSlot : Math.ceil(button.canvasSize + barLabelMetrics.width + Style.space(4)) + Style.space(14)
+    // Omarchy 4.6 BarIconButton adds the label's width itself (fixedWidth = slotSize + labelExtent).
+    slotSize: Style.bar.iconSlot
     tooltipText: root.opened ? "" : Model.tooltip(root.cfg, root.info)
     onPressed: function(b) {
       if (b === Qt.RightButton) root.refresh(true)
