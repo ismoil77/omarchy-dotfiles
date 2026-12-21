@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 — nothing jumps
+
+- Hovering a file swaps its kind for the Compare button in the same place: the path beside it no
+  longer re-elides and jumps.
+- The popup is the family's width (420) and its scrolled edges fade softly; kit 2.3.0.
+
 ## 1.3.0
 
 - **First run in the widget.** Without chezmoi, or without a repo, the popup shows the step to take

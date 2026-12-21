@@ -234,7 +234,7 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Math.round(Style.space(400) * skin.textScale))
+    contentWidth: panel.fittedContentWidth(skin.popupWidth)
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight + skin.bottomPad)
 
     // Built the first time the popup opens, not at shell start on every monitor.
@@ -253,6 +253,9 @@ Panel {
           else if (t === "a") root.runAction(["apply"])
           else if (t === "d") root.runAction(["diff"])
         }
+
+        // Soft edges instead of a hard cut while there is more to scroll.
+        Kit.ScrollFade { z: 1; anchors.fill: scroller; flick: scroller }
 
         Flickable {
           id: scroller
@@ -533,15 +536,20 @@ Panel {
       onClicked: root.openFile(fileRow.row)
     }
 
-    Row {
+    // As wide as the wider of the word and the button: hovering swaps them
+    // without the path beside re-eliding and jumping.
+    Item {
       id: tail
       anchors.right: parent.right
       anchors.rightMargin: Style.space(4)
       anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(6)
+      width: Math.max(kindText.implicitWidth, compareButton.implicitWidth)
+      height: Math.max(kindText.implicitHeight, compareButton.implicitHeight)
 
       Text {
+        id: kindText
         visible: !compareButton.visible
+        anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
         text: Model.kindLabel(root.cfg, fileRow.row.kind)
@@ -553,6 +561,10 @@ Panel {
       Kit.ActionButton {
         id: compareButton
         visible: fileHover.hovered && fileRow.exists && fileRow.row.kind !== "new" && fileRow.row.kind !== "blocked"
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        width: implicitWidth
+        height: implicitHeight
         look: skin
         compact: true
         iconText: "\u{F0219}"
