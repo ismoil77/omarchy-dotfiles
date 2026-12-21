@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1
+
+- Omarchy 4.6: the bar button adds the label's width itself, so the widget no longer adds it too.
+
 ## 1.4.0 — nothing jumps
 
 - Hovering a file swaps its kind for the Compare button in the same place: the path beside it no
