@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.2
+
+- The header icon is as tall as the name and the big figure together, one block with them; kit 2.3.1.
+
 ## 1.4.1
 
 - Omarchy 4.6: the bar button adds the label's width itself, so the widget no longer adds it too.
