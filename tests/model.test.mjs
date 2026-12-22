@@ -150,3 +150,8 @@ test("a row says when the other computer changed the file too, and what can be t
   assert.deepEqual(["modified", "deleted", "added", "new", "blocked"].map(kind => M.canTake({ path: "~/a", kind })), [true, true, true, false, false])
   assert.equal(M.canTake({}), false)
 })
+
+test("the header's words are short when the figure holds both counts", () => {
+  assert.equal(M.headerSay(ru, ok({ ahead: 1, behind: 1 })), "↑ отправить, ↓ применить")
+  assert.equal(M.headerSay(ru, ok({ ahead: 3 })), "Не отправлено: 3 изменения")
+})

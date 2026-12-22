@@ -287,7 +287,7 @@ Panel {
               glyph: Model.icon(root.info)
               name: root.tr("title")
               value: Model.headline(root.info)
-              say: Model.stateText(root.cfg, root.info)
+              say: Model.headerSay(root.cfg, root.info)
               chip: Model.chipText(root.cfg, root.info)
               tone: skin.levelFill(root.kitLevel)
               toneText: skin.levelText(root.kitLevel)

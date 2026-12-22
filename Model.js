@@ -124,6 +124,12 @@ function stateText(cfg, s) {
   return tr(cfg, "stateOk")
 }
 
+// The words beside the header's big figure. "↑ 3 ↓ 2" has its counts already:
+// repeating them made the sentence too long and pushed it to a third line.
+function headerSay(cfg, s) {
+  return mode(s) === "both" ? tr(cfg, "headBoth") : stateText(cfg, s)
+}
+
 function tooltip(cfg, s) {
   return tr(cfg, "tipBar", { state: stateText(cfg, s) })
 }
