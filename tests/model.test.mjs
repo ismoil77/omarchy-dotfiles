@@ -152,6 +152,6 @@ test("a row says when the other computer changed the file too, and what can be t
 })
 
 test("the header's words are short when the figure holds both counts", () => {
-  assert.equal(M.headerSay(ru, ok({ ahead: 1, behind: 1 })), "↑ отправить, ↓ применить")
+  assert.equal(M.headerSay(ru, ok({ ahead: 1, behind: 1 })), "отправить · применить")
   assert.equal(M.headerSay(ru, ok({ ahead: 3 })), "Не отправлено: 3 изменения")
 })

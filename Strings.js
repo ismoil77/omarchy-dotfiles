@@ -22,7 +22,7 @@ var en = {
   stateUp: "Not sent: {up}",
   stateDown: "From the repo: {down}",
   stateBoth: "Not sent: {up} · from the repo: {down}",
-  headBoth: "↑ to send, ↓ to apply",
+  headBoth: "to send · to apply",
   tipBar: "Dotfiles: {state}",
 
   changesN: ["change", "changes"],
@@ -92,7 +92,7 @@ var ru = {
   stateUp: "Не отправлено: {up}",
   stateDown: "Из репо: {down}",
   stateBoth: "Не отправлено: {up} · из репо: {down}",
-  headBoth: "↑ отправить, ↓ применить",
+  headBoth: "отправить · применить",
   tipBar: "Dotfiles: {state}",
 
   changesN: ["изменение", "изменения", "изменений"],
