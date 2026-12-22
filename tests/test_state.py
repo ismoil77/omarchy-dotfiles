@@ -244,6 +244,57 @@ class TwoMachines(unittest.TestCase):
         with open(os.path.join(b, ".cfg/one")) as f:
             self.assertEqual(f.read(), "1a\n")
 
+    def two_with(self, files):
+        for rel, text in files.items():
+            self.write(self.a, rel, text)
+        self.sh(self.a, self.cz, "init")
+        self.sh(self.a, self.cz, "add", *[os.path.join(self.a, r) for r in files])
+        self.sh(self.a, "git", "-C", os.path.join(self.a, ".local/share/chezmoi"), "remote", "add", "origin", self.remote)
+        self.sh(self.a, ACTIONS, "save")
+        self.sh(self.b, self.cz, "init", "--apply", self.remote)
+
+    def text(self, home, rel):
+        with open(os.path.join(home, rel)) as f:
+            return f.read()
+
+    def test_a_file_changed_on_both_computers_is_marked_before_sending(self):
+        a, b = self.a, self.b
+        self.two_with({".cfg/one": "1\n", ".cfg/two words": "2\n"})
+        self.write(a, ".cfg/two words", "2a\n")
+        self.sh(a, ACTIONS, "save")
+        self.write(b, ".cfg/one", "1b\n")
+        self.write(b, ".cfg/two words", "2b\n")
+        self.assertFalse(any("both" in r for r in self.read(b)["local"]), "not known before a fetch")
+        rows = {r["path"]: r.get("both", False) for r in self.read(b, fetch=True)["local"]}
+        self.assertEqual(rows, {"~/.cfg/one": False, "~/.cfg/two words": True})
+
+    def take(self, home, path, answer):
+        return subprocess.run([ACTIONS, "take", path], env=self.env(home), cwd=home, capture_output=True, text=True, input=answer)
+
+    def test_take_replaces_one_file_only_and_only_on_a_yes(self):
+        b = self.b
+        self.two_with({".cfg/one": "1\n", ".cfg/two words": "2\n"})
+        self.write(b, ".cfg/one", "1b\n")
+        self.write(b, ".cfg/two words", "2b\n")
+        for answer in ("", "\n", "n\n"):
+            p = self.take(b, "~/.cfg/two words", answer)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("2b", p.stdout, "the difference is shown first")
+            self.assertEqual(self.text(b, ".cfg/two words"), "2b\n")
+        p = self.take(b, "~/.cfg/two words", "y\n")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.text(b, ".cfg/two words"), "2\n")
+        self.assertEqual(self.text(b, ".cfg/one"), "1b\n", "the other edit stays")
+        self.assertEqual([r["path"] for r in self.read(b)["local"]], ["~/.cfg/one"])
+        # A deleted file comes back, its folder too; a folder row leaves the files in it alone.
+        shutil.rmtree(os.path.join(b, ".cfg"))
+        self.take(b, "~/.cfg/one", "y\n")
+        self.assertEqual(self.text(b, ".cfg/one"), "1\n")
+        self.write(b, ".cfg/one", "1b\n")
+        self.take(b, "~/.cfg", "y\n")
+        self.assertEqual(self.text(b, ".cfg/one"), "1b\n")
+        self.assertNotEqual(self.take(b, "", "y\n").returncode, 0, "no path is never the whole home folder")
+
     def setup_watched(self):
         a = self.a
         self.write(a, ".skills/one/SKILL.md", "one\n")

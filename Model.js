@@ -132,6 +132,15 @@ function kindLabel(cfg, kind) {
   return tr(cfg, KIND_KEYS[kind] || "kindModified")
 }
 
+// What a file's row says: its kind, and that the other computer changed it too.
+function rowLabel(cfg, row) {
+  return kindLabel(cfg, row.kind) + (row.both === true ? " · " + tr(cfg, "alsoRepo") : "")
+}
+
+// The repo has a version of this file to put here: not of a new one, and a
+// blocked row may be new too.
+function canTake(row) { return !!row.path && row.kind !== "new" && row.kind !== "blocked" }
+
 // Seconds since the epoch -> "5 min ago". `now` in seconds too.
 function ago(cfg, time, now) {
   var t = int(time)
