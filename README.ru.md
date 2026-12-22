@@ -1,4 +1,4 @@
-# Dotfiles — синк chezmoi в баре Omarchy
+# Dotfiles: синк chezmoi в баре Omarchy
 
 [English](README.md)
 
