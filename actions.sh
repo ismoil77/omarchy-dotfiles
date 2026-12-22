@@ -10,6 +10,8 @@
 #   actions.sh compare local|pending PATH   the repo's version beside the file on disk, in
 #                               Meld, VSCodium or VS Code (no terminal); a
 #                               coloured diff in a terminal when none is installed
+#   actions.sh take PATH        one file: put the repo's version here, after showing
+#                               the difference and a yes; no other file is touched
 # DOTFILES_LANG=ru switches the messages to Russian. CHEZMOI=path picks the binary.
 set -uo pipefail
 
@@ -193,6 +195,20 @@ apply() {
   say "Applied ✓" "Применено ✓"
 }
 
+# One file goes back to the repo's version (an edit made here is undone, or one
+# pending file is applied alone). The difference first, then a question.
+take() {
+  local file="${1/#\~/$HOME}" answer
+  [[ $file == "$HOME"/* && ! $file =~ [[:cntrl:]] ]] || fail "not a file in the home folder" "это не файл из домашней папки"
+  say "The repo's version of $1 will replace the one here:" "Версия из репо заменит $1 на этом компе:"
+  # --recursive=false: a changed folder means its permissions, not the files in it.
+  "$cz" --color=true diff --no-pager --exclude=scripts --recursive=false -- "$file" || fail "chezmoi diff failed, nothing changed" "chezmoi diff упал, ничего не изменено"
+  read -rp "$(say "Replace? The edit made here will be lost. [y/N] " "Заменить? Правка с этого компа пропадёт. [y/N] ")" answer || answer=
+  [[ $answer == [yYдД]* ]] || { say "Nothing changed" "Ничего не изменено"; return 0; }
+  "$cz" apply --force --parent-dirs --exclude=scripts --recursive=false -- "$file" || fail "chezmoi apply failed" "chezmoi apply не удался"
+  say "Done ✓" "Готово ✓"
+}
+
 # chezmoi diff shows what apply would do, so an edit made here reads reversed.
 diff_view() {
   case "${1:-}" in
@@ -243,6 +259,7 @@ case "${1:-}" in
   save) save ;;
   compare) case "${2:-}" in local|pending) compare "$2" "${3:-}" ;; *) compare local "${2:-}" ;; esac ;;
   apply) apply ;;
+  take) take "${2:-}" ;;
   diff) shift; diff_view "$@" | less -R ;;
-  *) echo "usage: actions.sh save | apply | diff [local|pending PATH] | compare local|pending PATH" >&2; exit 2 ;;
+  *) echo "usage: actions.sh save | apply | take PATH | diff [local|pending PATH] | compare local|pending PATH" >&2; exit 2 ;;
 esac

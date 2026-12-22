@@ -16,7 +16,8 @@ import "kit/I18n.js" as I18n
 //   popup        what is not sent, what came from the repo, the last saves;
 //                Send (s), Apply (a), Changes (d), r checks again, Enter runs
 //                the stressed button; a click on a file opens it in its app,
-//                Compare (on hover) puts the repo's version beside it
+//                Compare (on hover) puts the repo's version beside it, right
+//                click takes the repo's version of that one file (asks first)
 // Buttons run actions.sh in a floating terminal so chezmoi can ask questions.
 Panel {
   id: root
@@ -286,7 +287,7 @@ Panel {
               glyph: Model.icon(root.info)
               name: root.tr("title")
               value: Model.headline(root.info)
-              say: Model.stateText(root.cfg, root.info)
+              say: Model.headerSay(root.cfg, root.info)
               chip: Model.chipText(root.cfg, root.info)
               tone: skin.levelFill(root.kitLevel)
               toneText: skin.levelText(root.kitLevel)
@@ -325,7 +326,7 @@ Panel {
               width: parent.width
               look: skin
               caption: root.tr("sectionLocal")
-              hint: root.tr("openHint")
+              hint: root.tr("takeHint")
 
               Repeater {
                 model: Model.visibleRows(root.info.local, root.allLocal)
@@ -498,7 +499,7 @@ Panel {
   }
 
   // One file: click opens it in its app; on hover, Compare puts the repo's
-  // version beside it. A new file has nothing in the repo to compare with.
+  // version beside it; right click takes the repo's version of this file only. A new file has nothing in the repo to compare with.
   component FileRow: Item {
     id: fileRow
     property var row: ({})
@@ -536,8 +537,12 @@ Panel {
       anchors.top: parent.top
       anchors.bottom: parent.bottom
       cursorShape: Qt.PointingHandCursor
-      enabled: fileRow.exists
-      onClicked: root.openFile(fileRow.row)
+      enabled: fileRow.exists || Model.canTake(fileRow.row)
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
+      onClicked: function(mouse) {
+        if (mouse.button === Qt.RightButton) { if (Model.canTake(fileRow.row)) root.runAction(["take", fileRow.row.path]) }
+        else if (fileRow.exists) root.openFile(fileRow.row)
+      }
     }
 
     // As wide as the wider of the word and the button: hovering swaps them
@@ -556,8 +561,8 @@ Panel {
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
-        text: Model.kindLabel(root.cfg, fileRow.row.kind)
-        color: skin.dim
+        text: Model.rowLabel(root.cfg, fileRow.row)
+        color: fileRow.row.both === true ? skin.warnText : skin.dim
         font.family: skin.fontFamily
         font.pixelSize: skin.small
       }

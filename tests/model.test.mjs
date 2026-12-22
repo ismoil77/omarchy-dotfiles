@@ -143,3 +143,15 @@ test("first run: install, then connect, and it is not an error state", () => {
   assert.equal(M.chipText(ru, M.failure("nosource")), "настроить")
   assert.equal(M.stateText(en, M.failure("nochezmoi")), "Step 1 of 2: chezmoi is not installed yet")
 })
+
+test("a row says when the other computer changed the file too, and what can be taken from the repo", () => {
+  assert.equal(M.rowLabel(ru, { path: "~/a", kind: "modified", both: true }), "изменён · в репо тоже")
+  assert.equal(M.rowLabel(ru, { path: "~/a", kind: "deleted" }), "удалён")
+  assert.deepEqual(["modified", "deleted", "added", "new", "blocked"].map(kind => M.canTake({ path: "~/a", kind })), [true, true, true, false, false])
+  assert.equal(M.canTake({}), false)
+})
+
+test("the header's words are short when the figure holds both counts", () => {
+  assert.equal(M.headerSay(ru, ok({ ahead: 1, behind: 1 })), "отправить · применить")
+  assert.equal(M.headerSay(ru, ok({ ahead: 3 })), "Не отправлено: 3 изменения")
+})

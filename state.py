@@ -10,7 +10,8 @@ Prints one JSON object and no human words (the widget owns the texts):
   local          files changed on this machine and not in the repo yet:
                  [{path, kind}] with kind modified / deleted / added / new, or
                  blocked: Send will leave it out (a folder on its way is not
-                 the user's alone)
+                 the user's alone); both: true when the saves not pulled yet
+                 change the same file
   pending        files the repo has and this machine has not applied: [{path, kind}]
   scripts        scripts `chezmoi apply` would run
   uncommitted    changed files in the source repo not committed yet
@@ -209,6 +210,18 @@ def new_files(cz, folders):
     return out
 
 
+def incoming_targets(cz, g, src):
+    """The files on this machine that the saves not pulled yet change."""
+    names = g(["diff", "--name-only", "-z", "HEAD...@{u}"]).stdout.split("\0")
+    changed = {os.path.join(src, n) for n in names if n}
+    try:
+        managed = json.loads(run([cz, "managed", "--path-style=all", "--format=json"]).stdout or "{}")
+    except (subprocess.CalledProcessError, ValueError):
+        return set()  # an older chezmoi: the mark is left out, nothing else changes
+    return {tilde(m["absolute"]) for m in managed.values()
+            if isinstance(m, dict) and "absolute" in m and m.get("sourceAbsolute") in changed}
+
+
 def fetch_head_time(src):
     try:
         return int(os.path.getmtime(os.path.join(src, ".git", "FETCH_HEAD")))
@@ -263,6 +276,11 @@ def read(cz, do_fetch):
             g(["rev-list", "--left-right", "--count", "HEAD...@{u}"]).stdout)
         if state["behind"]:
             state["incoming"] = parse_log(g(["log", "-%d" % INCOMING, fmt, "--shortstat", "HEAD..@{u}"]).stdout)
+            if state["local"]:
+                theirs = incoming_targets(cz, g, src)
+                for row in state["local"]:
+                    if row["path"] in theirs:
+                        row["both"] = True
     state["history"] = parse_log(g(["log", "-%d" % HISTORY, fmt, "--shortstat"], check=False).stdout)
     state["ok"] = True
     return state

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0
+
+- A file edited here that the other computer changed too is marked "in the repo too" before you press Send, so a clash is not a surprise.
+- The header stays two lines when there is something both to send and to apply.
+- Right click on a file takes the repo's version of that one file: the difference is shown in a terminal and it asks first. No other file is touched.
+
 ## 1.4.9
 
 - Kit 2.8.2: the big figure no longer touches the switch beside the name.

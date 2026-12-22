@@ -25,7 +25,9 @@ buttons run in a floating terminal, so chezmoi can still ask you things:
 
 `Enter` runs the stressed button, `r` checks again (the keys work on a Russian layout too). A click on
 a file opens it in its app (`xdg-open`); **Compare**, on hover, puts the repo's version beside it in
-Meld, VSCodium or VS Code. Right click on the bar icon checks again.
+Meld, VSCodium or VS Code. **Right click on a file** takes the repo's version of that file only: a
+terminal shows the difference and asks before replacing it. A file you edited that the other computer
+changed too is marked "in the repo too" before you press Send (its newer version comes with Apply). Right click on the bar icon checks again.
 
 ## Install
 
