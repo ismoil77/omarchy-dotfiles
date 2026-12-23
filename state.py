@@ -94,7 +94,20 @@ def parse_status(text):
             local.append({"path": tilde(path), "kind": STATUS_KIND.get(first, "modified")})
         elif second != " ":
             pending.append({"path": tilde(path), "kind": STATUS_KIND.get(second, "modified")})
-    return local, pending, scripts
+    return topmost_deleted(local), pending, scripts
+
+
+def topmost_deleted(rows):
+    """A deleted folder is one row: the files that were in it say nothing new."""
+    gone = {r["path"] for r in rows if r["kind"] == "deleted"}
+
+    def inside(path):
+        while "/" in path:
+            path = path.rpartition("/")[0]
+            if path in gone:
+                return True
+        return False
+    return [r for r in rows if r["kind"] != "deleted" or not inside(r["path"])]
 
 
 def tilde(path):
@@ -265,8 +278,9 @@ def read(cz, do_fetch):
     state["local"], state["pending"], state["scripts"] = parse_status(status.stdout)
     state["local"] += new_files(cz, watch_folders(cz))
     # What Send will leave out (a folder on the way is not the user's alone).
+    # A deleted file has no folder to check: Send only takes it out of the repo.
     for row in state["local"]:
-        if not sendable(row["path"]):
+        if row["kind"] != "deleted" and not sendable(row["path"]):
             row["kind"] = "blocked"
 
     state["uncommitted"] = len([l for l in g(["status", "--porcelain"]).stdout.splitlines() if l.strip()])
