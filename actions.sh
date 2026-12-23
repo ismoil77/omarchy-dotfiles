@@ -169,9 +169,11 @@ new_files() {
     parent=$(realpath -e -- "$(dirname -- "$f")" 2>/dev/null) || continue
     inside=
     for w in "${folders[@]}"; do
-      [[ $parent == "$w" || $parent == "$w"/* ]] && { inside=1; break; }
+      # A watched folder the repo has nothing of yet comes as one path: itself.
+      [[ $parent == "$w" || $parent == "$w"/* || "$parent/$(basename -- "$f")" == "$w" ]] && { inside=1; break; }
     done
-    if [[ -z $inside ]]; then printf '  ! %q\n' "$f" >&2
+    if [[ -z $inside ]]; then
+      say "  ! $(printf %q "$f"): outside the watched folders, skipped" "  ! $(printf %q "$f"): вне папок слежения, пропущено" >&2
     elif ! private_chain "$parent" || ! private_tree "$parent/$(basename -- "$f")"; then
       say "  ! $(printf %q "$f"): a folder on its way is not yours alone, skipped" \
           "  ! $(printf %q "$f"): в папку на пути к нему может писать кто-то ещё, пропущено" >&2
@@ -222,14 +224,6 @@ save() {
     "$cz" re-add -- "${edited[@]}" || fail "chezmoi re-add failed, nothing was sent" "chezmoi re-add упал, ничего не отправлено"
   fi
   if ((${#dirs[@]})); then send_folders "${dirs[@]}"; fi
-  if ((${#gone[@]})); then
-    say "Deleted on this computer, still in the repo:" "Удалены на этом компе, но ещё есть в репо:"
-    printf '  - %q\n' "${gone[@]}"
-    if yes_to "Remove them from the repo too? Git history keeps them; other computers keep their copies." \
-              "Убрать их и из репо? В истории git они останутся, на других компах тоже."; then
-      "$cz" forget --force -- "${gone[@]}" || fail "chezmoi forget failed, nothing was sent" "chezmoi forget упал, ничего не отправлено"
-    fi
-  fi
   # Global, so the EXIT trap (which runs outside this function) can remove it.
   list=$(mktemp) || fail "no temporary file" "нет временного файла"
   trap 'rm -f "$list"' EXIT
@@ -242,6 +236,15 @@ save() {
       printf '  + %q\n' "${new[@]}"
       # --secrets=error: chezmoi only warns by default.
       "$cz" add --secrets=error -- "${new[@]}" || fail "chezmoi add refused a file (a secret?), nothing was sent" "chezmoi add отказался добавить файл (секрет?), ничего не отправлено"
+    fi
+  fi
+  # After the new files: a folder that only moved is in the repo again before its old place leaves it.
+  if ((${#gone[@]})); then
+    say "Deleted on this computer, still in the repo:" "Удалены на этом компе, но ещё есть в репо:"
+    printf '  - %q\n' "${gone[@]}"
+    if yes_to "Remove them from the repo too? Git history keeps them; other computers keep their copies." \
+              "Убрать их и из репо? В истории git они останутся, на других компах тоже."; then
+      "$cz" forget --force -- "${gone[@]}" || fail "chezmoi forget failed, nothing was sent" "chezmoi forget упал, ничего не отправлено"
     fi
   fi
   if command -v gitleaks >/dev/null && ! gitleaks dir "$src" --no-banner >/dev/null 2>&1; then
@@ -283,12 +286,15 @@ send_folders() {
 }
 
 # What is still different after a Send (a template, a skipped folder, a deletion
-# answered with no) is named, so "Sent" never hides it.
+# answered with no, a new file not taken) is named, so "Sent" never hides it.
 leftovers() {
   local line left=()
   while IFS= read -r line; do
     [[ -n $line && ${line:0:1} != " " ]] && left+=("${line:3}")
   done < <("$cz" status --exclude=externals,scripts)
+  if ((${#folders[@]})); then
+    while IFS= read -r -d '' line; do left+=("$line"); done < <("$cz" unmanaged -0 -- "${folders[@]}")
+  fi
   ((${#left[@]})) || return 0
   say "Still not in the repo: ${#left[@]}" "Осталось не отправлено: ${#left[@]}"
   printf '  %q\n' "${left[@]:0:10}"

@@ -500,6 +500,27 @@ class TwoMachines(unittest.TestCase):
         shutil.rmtree(os.path.join(a, ".skills/gone"))
         return a, src
 
+    def test_a_watched_folder_new_to_the_repo_is_sent_before_the_old_one_leaves(self):
+        a, src = self.a, self.setup_watched()
+        self.write(src, ".chezmoidata/dotfiles.toml", '[dotfiles]\nwatch = ["~/.skills", "~/.lib/skills"]\n')
+        os.makedirs(os.path.join(a, ".lib"))
+        os.rename(os.path.join(a, ".skills/one"), os.path.join(a, ".lib/one"))
+        os.makedirs(os.path.join(a, ".lib/skills"))
+        os.rename(os.path.join(a, ".lib/one"), os.path.join(a, ".lib/skills/one"))
+        p = self.sh(a, ACTIONS, "save", answers="y\n")
+        self.assertIn(".lib/skills/one/SKILL.md", self.managed(a), p.stdout + p.stderr)
+        self.assertNotIn(".skills/one/SKILL.md", self.managed(a))
+        self.assertLess(p.stdout.index("  + "), p.stdout.index("Deleted on this computer"))
+        self.assertEqual(self.read(a)["local"], [])
+
+    def test_a_new_file_left_out_is_named_at_the_end(self):
+        a = self.a
+        self.setup_watched()
+        self.write(a, ".skills/shared/SKILL.md", "x\n")
+        os.chmod(os.path.join(a, ".skills/shared"), 0o777)
+        p = self.sh(a, ACTIONS, "save")
+        self.assertIn(".skills/shared", p.stdout.partition("Still not in the repo")[2])
+
     def test_files_deleted_here_leave_the_repo_on_a_yes(self):
         a, _ = self.deleted_here()
         self.assertEqual({r["path"]: r["kind"] for r in self.read(a)["local"]},
