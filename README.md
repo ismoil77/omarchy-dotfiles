@@ -20,7 +20,7 @@ buttons run in a floating terminal, so chezmoi can still ask you things:
 | Button | Key | What it runs |
 |---|---|---|
 | Send | `s` | re-adds the files edited here (`chezmoi re-add -- <those files>`), adds new files in watched folders, commits `sync from <host>`, rebases on the other machine's saves if needed, pushes |
-| Apply | `a` | `chezmoi update` (pull and apply) |
+| Apply | `a` | Pull the repo, list the files that will change and apply them on a yes. Scripts from the repo are shown and run only on a second, separate yes |
 | Changes | `d` | your edits (`chezmoi diff --reverse`), then what came from the repo |
 
 `Enter` runs the stressed button, `r` checks again (the keys work on a Russian layout too). A click on

@@ -152,9 +152,10 @@ class TwoMachines(unittest.TestCase):
                    GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
         return env
 
-    def sh(self, home, *cmd, ok=True):
-        # From the home folder, as the widget's terminal runs.
-        p = subprocess.run(list(cmd), env=self.env(home), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60, cwd=home)
+    def sh(self, home, *cmd, ok=True, answers=None):
+        # From the home folder, as the widget's terminal runs; `answers` is what the person types.
+        stdin = {"input": answers} if answers is not None else {"stdin": subprocess.DEVNULL}
+        p = subprocess.run(list(cmd), env=self.env(home), capture_output=True, text=True, timeout=60, cwd=home, **stdin)
         # A script that "worked" but tripped over itself on the way out is not fine.
         self.assertNotIn("unbound variable", p.stderr)
         if ok and p.returncode != 0:
@@ -215,11 +216,39 @@ class TwoMachines(unittest.TestCase):
         self.assertEqual(s["behind"], 1)
         self.assertEqual(s["incoming"][0]["files"], 2)
         self.assertEqual(s["fetch"]["error"], "")
-        self.sh(b, ACTIONS, "apply")
+        self.sh(b, ACTIONS, "apply", answers="y\n")
         s = self.read(b)
         self.assertEqual((s["behind"], s["pending"], s["local"]), (0, [], []), s)
         with open(os.path.join(b, ".skills/two/SKILL.md")) as f:
             self.assertEqual(f.read(), "two\n")
+
+    def test_apply_asks_for_files_and_separately_for_scripts(self):
+        a, b = self.a, self.b
+        self.two_with({".cfg/app.conf": "x=1\n"})
+        # A's repo gains a file change and a script; B pulls them with Apply.
+        src = os.path.join(a, ".local/share/chezmoi")
+        self.write(a, ".cfg/app.conf", "x=2\n")
+        marker = os.path.join(b, "script-ran")
+        self.write(src, "run_once_hello.sh", "#!/bin/sh\ntouch '%s'\n" % marker)
+        self.sh(a, ACTIONS, "save")
+
+        # No answer: nothing here changes, no script runs.
+        p = self.sh(b, ACTIONS, "apply")
+        self.assertIn(".cfg/app.conf", p.stdout)
+        self.assertEqual(self.text(b, ".cfg/app.conf"), "x=1\n")
+        self.assertFalse(os.path.exists(marker))
+
+        # Yes to the files, no to the script: the script is shown and left alone.
+        p = self.sh(b, ACTIONS, "apply", answers="y\nn\n")
+        self.assertIn("touch", p.stdout)
+        self.assertEqual(self.text(b, ".cfg/app.conf"), "x=2\n")
+        self.assertFalse(os.path.exists(marker))
+
+        # Only the script is left, and it runs on its own yes.
+        p = self.sh(b, ACTIONS, "apply", answers="y\n")
+        self.assertNotIn("These files will change", p.stdout)
+        self.assertTrue(os.path.exists(marker))
+        self.assertIn("Nothing to apply", self.sh(b, ACTIONS, "apply").stdout)
 
     def test_both_machines_saved_different_files(self):
         a, b = self.a, self.b
@@ -240,7 +269,7 @@ class TwoMachines(unittest.TestCase):
         s = self.read(b, fetch=True)
         self.assertEqual((s["ahead"], s["behind"]), (0, 0), s)
         self.assertEqual(s["pending"], [{"path": "~/.cfg/one", "kind": "modified"}])
-        self.sh(b, ACTIONS, "apply")
+        self.sh(b, ACTIONS, "apply", answers="y\n")
         with open(os.path.join(b, ".cfg/one")) as f:
             self.assertEqual(f.read(), "1a\n")
 
