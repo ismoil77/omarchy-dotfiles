@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- Kit 2.9.0: the square and the icon in the header are the same size in all my widgets, and the name stands level with the status.
+
 ## 1.5.0
 
 - A file edited here that the other computer changed too is marked "in the repo too" before you press Send, so a clash is not a surprise.
