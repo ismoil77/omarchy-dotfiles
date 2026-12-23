@@ -398,6 +398,61 @@ class TwoMachines(unittest.TestCase):
         with open(os.path.join(src, "dot_cfg/app.conf")) as f:
             self.assertEqual(f.read(), "x=2\n")
 
+    def test_a_deleted_folder_is_one_row(self):
+        local, _, _ = state.parse_status("DA .s/x\nDA .s/x/f\nDA .s/xy\nMM .s/z\n")
+        self.assertEqual([r["path"] for r in local], ["~/.s/x", "~/.s/xy", "~/.s/z"])
+
+    def deleted_here(self):
+        a = self.a
+        src = self.setup_watched()
+        self.write(a, ".cfg/old.conf", "x=1\n")
+        self.write(a, ".cfg/keep.conf", "y=1\n")
+        self.write(a, ".skills/gone/deep/SKILL.md", "bye\n")
+        self.sh(a, self.cz, "add", os.path.join(a, ".cfg"))
+        self.sh(a, ACTIONS, "save")
+        os.remove(os.path.join(a, ".cfg/old.conf"))
+        shutil.rmtree(os.path.join(a, ".skills/gone"))
+        return a, src
+
+    def test_files_deleted_here_leave_the_repo_on_a_yes(self):
+        a, _ = self.deleted_here()
+        self.assertEqual({r["path"]: r["kind"] for r in self.read(a)["local"]},
+                         {"~/.cfg/old.conf": "deleted", "~/.skills/gone": "deleted"})
+        p = self.sh(a, ACTIONS, "save", answers="y\n")
+        self.assertNotIn("Still not", p.stdout)
+        s = self.read(a)
+        self.assertEqual((s["local"], s["uncommitted"], s["ahead"]), ([], 0, 0), s)
+        managed = self.managed(a)
+        self.assertNotIn(".cfg/old.conf", managed)
+        self.assertNotIn(".skills/gone", managed)
+        self.assertIn(".cfg/keep.conf", managed)
+
+    def test_files_deleted_here_stay_in_the_repo_without_a_yes(self):
+        a, _ = self.deleted_here()
+        self.write(a, ".cfg/keep.conf", "y=2\n")
+        p = self.sh(a, ACTIONS, "save")
+        self.assertIn("Still not in the repo", p.stdout)
+        self.assertIn(".cfg/old.conf", self.managed(a))
+        # The rest was sent all the same.
+        self.assertEqual({r["kind"] for r in self.read(a)["local"]}, {"deleted"})
+        self.assertEqual(self.read(a)["ahead"], 0)
+
+    def test_a_folder_with_changed_permissions_is_sent(self):
+        a, src = self.a, self.setup_watched()
+        for name in ("plain", "exact"):
+            self.write(a, ".cfg/%s/f" % name, "1\n")
+        self.sh(a, self.cz, "add", os.path.join(a, ".cfg/plain"))
+        self.sh(a, self.cz, "add", "--exact", os.path.join(a, ".cfg/exact"))
+        self.sh(a, ACTIONS, "save")
+        for name in ("plain", "exact"):
+            self.write(a, ".cfg/%s/not-asked-for" % name, "2\n")
+            os.chmod(os.path.join(a, ".cfg", name), 0o700)
+        p = self.sh(a, ACTIONS, "save")
+        self.assertEqual([r for r in self.read(a)["local"] if r["path"].endswith(("plain", "exact"))], [], p.stdout)
+        self.assertNotIn(".cfg/plain/not-asked-for", self.managed(a))
+        self.assertIn("exact_private_exact", os.listdir(os.path.join(src, "dot_cfg")))
+        self.assertIn("private_plain", os.listdir(os.path.join(src, "dot_cfg")))
+
     def test_the_home_folder_itself_is_never_a_watched_folder(self):
         a = self.a
         src = self.setup_watched()

@@ -19,7 +19,7 @@ buttons run in a floating terminal, so chezmoi can still ask you things:
 
 | Button | Key | What it runs |
 |---|---|---|
-| Send | `s` | re-adds the files edited here (`chezmoi re-add -- <those files>`), adds new files in watched folders, commits `sync from <host>`, rebases on the other machine's saves if needed, pushes |
+| Send | `s` | re-adds the files edited here (`chezmoi re-add -- <those files>`), adds new files in watched folders, asks whether to take files deleted here out of the repo (`chezmoi forget`), commits `sync from <host>`, rebases on the other machine's saves if needed, pushes |
 | Apply | `a` | Pull the repo, list the files that will change and apply them on a yes. Scripts from the repo are shown and run only on a second, separate yes |
 | Changes | `d` | your edits (`chezmoi diff --reverse`), then what came from the repo |
 
@@ -86,6 +86,13 @@ added: chezmoi 2.74 would split it into other paths. A watched folder must be in
 lie inside a watched folder. For new and edited files alike, every folder on the
 way (and inside a new folder) must be yours alone — not writable by group or others, not a link — or
 the file is skipped with a message, and the popup marks it "shared folder: not sent" beforehand.
+
+## Deleted files
+
+When you delete a file here, Send lists it and asks whether to remove it from the repo too. Answer no
+and it stays in the list; Apply would bring it back. A yes deletes nothing on your other computers:
+the file stays there, and if it lies in a watched folder, a Send from that computer adds it again.
+Old versions stay in the git history.
 
 ## Hook
 

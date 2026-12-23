@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.4
+
+- Files deleted on this computer no longer stay in "Not sent" forever: Send lists them and, on a yes, takes them out of the repo too. The default is no.
+- Send now sends a folder's changed permissions. Before, it skipped them without a word.
+- If something is still different after a Send, the terminal names it under "Sent ✓".
+- A deleted folder is one row in the list, and its files are no longer marked "shared folder: not sent".
+
 ## 1.5.3
 
 - Apply no longer runs `chezmoi update` in one go. It pulls, lists the files that will change and applies them only after a yes. Scripts that came from the repo are shown in full and run only after a second, separate yes; the default is no.

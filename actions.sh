@@ -2,7 +2,8 @@
 # What the Dotfiles widget's buttons run, in a terminal so chezmoi can ask.
 #   actions.sh install          install chezmoi (first run)
 #   actions.sh setup            connect a dotfiles repo, or start an empty one (first run)
-#   actions.sh save             re-add edits, add new files in dotfiles.watch, commit, push
+#   actions.sh save             re-add edits, add new files in dotfiles.watch, take files
+#                               deleted here out of the repo on a yes, commit, push
 #   actions.sh apply            pull the repo, list what would change, apply files on a yes;
 #                               scripts are shown and run only on a second yes
 #   actions.sh diff             what is not saved here, then what came from the repo
@@ -127,20 +128,28 @@ save() {
   # Only the files edited here, and only through folders that are the user's
   # alone: a bare `chezmoi re-add` would read every managed file, also one whose
   # folder somebody else can swap for a link to a private file.
-  local line f status edited=()
+  local line f status edited=() dirs=() gone=() top=
   # A failed status (chezmoi busy, a broken template) must not read as "nothing to send".
   status=$("$cz" status --exclude=externals,scripts --path-style=absolute) \
     || fail "chezmoi status failed, nothing was sent" "chezmoi status упал, ничего не отправлено"
   while IFS= read -r line; do
-    [[ ${line:0:1} == [MA] ]] || continue
     f=${line:3}
-    [[ $f == /* && ( -e $f || -L $f ) ]] || continue
+    [[ $f == /* ]] || continue
+    # Deleted here: the topmost path stands for everything in it (status lists
+    # a folder before its files). It must really be gone.
+    if [[ ${line:0:1} == D ]]; then
+      [[ -e $f || -L $f || $f =~ [[:cntrl:]] ]] && continue
+      [[ -n $top && $f == "$top"/* ]] && continue
+      top=$f; gone+=("$f"); continue
+    fi
+    [[ ${line:0:1} == [MA] && ( -e $f || -L $f ) ]] || continue
     if [[ $f =~ [[:cntrl:]] ]] || ! private_chain "$(dirname -- "$f")" || ! private_tree "$f"; then
       say "  ! $(printf %q "$f"): a folder on its way is not yours alone, skipped" \
           "  ! $(printf %q "$f"): в папку на пути к нему может писать кто-то ещё, пропущено" >&2
       continue
     fi
-    edited+=("$f")
+    # A changed folder means its permissions: re-add skips folders, add takes them.
+    if [[ -d $f && ! -L $f ]]; then dirs+=("$f"); else edited+=("$f"); fi
   done <<< "$status"
   # Without gitleaks nothing scans an edit to a file already in the repo
   # (chezmoi checks new files only): sending those is the user's explicit choice.
@@ -152,6 +161,15 @@ save() {
   fi
   if ((${#edited[@]})); then
     "$cz" re-add -- "${edited[@]}" || fail "chezmoi re-add failed, nothing was sent" "chezmoi re-add упал, ничего не отправлено"
+  fi
+  if ((${#dirs[@]})); then send_folders "${dirs[@]}"; fi
+  if ((${#gone[@]})); then
+    say "Deleted on this computer, still in the repo:" "Удалены на этом компе, но ещё есть в репо:"
+    printf '  - %q\n' "${gone[@]}"
+    if yes_to "Remove them from the repo too? Git history keeps them; other computers keep their copies." \
+              "Убрать их и из репо? В истории git они останутся, на других компах тоже."; then
+      "$cz" forget --force -- "${gone[@]}" || fail "chezmoi forget failed, nothing was sent" "chezmoi forget упал, ничего не отправлено"
+    fi
   fi
   # Global, so the EXIT trap (which runs outside this function) can remove it.
   list=$(mktemp) || fail "no temporary file" "нет временного файла"
@@ -188,6 +206,33 @@ save() {
     (($(g rev-list --count '@{u}..HEAD'))) && { g push -q || fail "push failed" "push не удался"; }
   fi
   say "Sent ✓" "Отправлено ✓"
+  leftovers
+}
+
+# The permissions of folders already in the repo, without the files in them.
+# exact_ (chezmoi removes files it does not know) is kept: add would drop it.
+send_folders() {
+  local d name opts
+  for d in "$@"; do
+    name=$("$cz" source-path -- "$d") || fail "chezmoi source-path failed, nothing was sent" "chezmoi source-path упал, ничего не отправлено"
+    opts=(--recursive=false --secrets=error)
+    [[ $(basename -- "$name") =~ ^(external_)?exact_ ]] && opts+=(--exact)
+    "$cz" add "${opts[@]}" -- "$d" || fail "chezmoi add failed, nothing was sent" "chezmoi add упал, ничего не отправлено"
+  done
+}
+
+# What is still different after a Send (a template, a skipped folder, a deletion
+# answered with no) is named, so "Sent" never hides it.
+leftovers() {
+  local line left=()
+  while IFS= read -r line; do
+    [[ -n $line && ${line:0:1} != " " ]] && left+=("${line:3}")
+  done < <("$cz" status --exclude=externals,scripts)
+  ((${#left[@]})) || return 0
+  say "Still not in the repo: ${#left[@]}" "Осталось не отправлено: ${#left[@]}"
+  printf '  %q\n' "${left[@]:0:10}"
+  ((${#left[@]} > 10)) && printf '  …\n'
+  return 0
 }
 
 # What came from the repo is shown before anything changes here: the files
