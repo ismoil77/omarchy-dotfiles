@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.3
+
+- Apply no longer runs `chezmoi update` in one go. It pulls, lists the files that will change and applies them only after a yes. Scripts that came from the repo are shown in full and run only after a second, separate yes; the default is no.
+
 ## 1.5.2
 
 - Kit 2.9.1: hovering a button no longer makes it look pressed for a moment.

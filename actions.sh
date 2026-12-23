@@ -3,7 +3,8 @@
 #   actions.sh install          install chezmoi (first run)
 #   actions.sh setup            connect a dotfiles repo, or start an empty one (first run)
 #   actions.sh save             re-add edits, add new files in dotfiles.watch, commit, push
-#   actions.sh apply            chezmoi update: pull the repo and apply it here
+#   actions.sh apply            pull the repo, list what would change, apply files on a yes;
+#                               scripts are shown and run only on a second yes
 #   actions.sh diff             what is not saved here, then what came from the repo
 #   actions.sh diff local PATH  one file: the edit made on this machine
 #   actions.sh diff pending PATH  one file: what apply would write
@@ -189,10 +190,37 @@ save() {
   say "Sent ✓" "Отправлено ✓"
 }
 
+# What came from the repo is shown before anything changes here: the files
+# first, then, as a separate question, the scripts chezmoi would run as you.
+yes_to() { local answer; read -rp "$(say "$1 [y/N] " "$2 [y/N] ")" answer || answer=; [[ $answer == [yYдД]* ]]; }
+
 apply() {
-  say "Pulling and applying…" "Скачиваю и применяю…"
-  "$cz" update || fail "chezmoi update failed" "chezmoi update не удался"
-  say "Applied ✓" "Применено ✓"
+  local files scripts
+  say "Pulling…" "Скачиваю…"
+  "$cz" update --apply=false || fail "chezmoi update failed, nothing applied" "chezmoi update не удался, ничего не применено"
+  files=$("$cz" status --exclude=scripts) || fail "chezmoi status failed, nothing applied" "chezmoi status упал, ничего не применено"
+  scripts=$("$cz" status --include=scripts) || fail "chezmoi status failed, nothing applied" "chezmoi status упал, ничего не применено"
+  if [[ -z $files && -z $scripts ]]; then say "Nothing to apply ✓" "Применять нечего ✓"; return 0; fi
+  if [[ -n $files ]]; then
+    say "These files will change here:" "Эти файлы изменятся на этом компе:"
+    printf '%s\n' "$files"
+    if yes_to "Apply them?" "Применить?"; then
+      "$cz" apply --exclude=scripts || fail "chezmoi apply failed" "chezmoi apply не удался"
+      say "Files applied ✓" "Файлы применены ✓"
+    else
+      say "Files not changed" "Файлы не изменены"
+    fi
+  fi
+  if [[ -n $scripts ]]; then
+    say "The repo also has scripts that would run as you:" "В репо есть скрипты, которые запустятся от твоего имени:"
+    "$cz" --color=true diff --no-pager --include=scripts || fail "chezmoi diff failed, no script was run" "chezmoi diff упал, скрипты не запущены"
+    if yes_to "Run these scripts?" "Запустить эти скрипты?"; then
+      "$cz" apply --include=scripts || fail "a script failed" "скрипт упал"
+      say "Scripts run ✓" "Скрипты выполнены ✓"
+    else
+      say "Scripts not run" "Скрипты не запущены"
+    fi
+  fi
 }
 
 # One file goes back to the repo's version (an edit made here is undone, or one
