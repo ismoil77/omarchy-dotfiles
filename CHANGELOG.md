@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.6
+
+- The widget no longer downloads submodules. Nobody has seen their files, and chezmoi would run templates in them.
+- Externals (`.chezmoiexternal`: other git repos, archives, files) have their own question in Apply, with the files that name their addresses. Before, an external repo could bring AI agent files in under the general question.
+- If a preview fails or comes out incomplete, Apply stops there and does not ask.
+- When a template or a `modify_` script can use other files of the repo, changes to those files are shown as code too.
+
 ## 1.5.5
 
 - Code that chezmoi runs while reading the repo (templates, `modify_` scripts, `.chezmoi*` files, submodules) is shown before it is pulled. On a no it stays out of the local repo, so the popup's own checks cannot run it either. Apply, Send and the first "Connect a repo" all ask.
