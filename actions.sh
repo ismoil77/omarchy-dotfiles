@@ -4,8 +4,8 @@
 #   actions.sh setup            connect a dotfiles repo, or start an empty one (first run)
 #   actions.sh save             re-add edits, add new files in dotfiles.watch, take files
 #                               deleted here out of the repo on a yes, commit, push
-#   actions.sh apply            pull the repo, list what would change, apply files on a yes;
-#                               scripts are shown and run only on a second yes
+#   actions.sh apply            fetch the repo; new template code is shown and pulled only on
+#                               a yes; then files, AI agent files and scripts, each on its own yes
 #   actions.sh diff             what is not saved here, then what came from the repo
 #   actions.sh diff local PATH  one file: the edit made on this machine
 #   actions.sh diff pending PATH  one file: what apply would write
@@ -20,6 +20,41 @@ set -uo pipefail
 ru() { [[ ${DOTFILES_LANG:-} == ru ]]; }
 say() { if ru; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
 fail() { say "$1" "$2" >&2; exit 1; }
+yes_to() { local answer; read -rp "$(say "$1 [y/N] " "$2 [y/N] ")" answer || answer=; [[ $answer == [yYдД]* ]]; }
+# Text from the repo, without the control characters that could hide a line of
+# it in the terminal (tab and newline stay, UTF-8 letters too).
+plain() { LC_ALL=C sed -E 's/\xc2[\x80-\x9f]/?/g; s/[\x01-\x08\x0b-\x1f\x7f]/?/g'; }
+
+# Files of the repo that can run a command as soon as chezmoi reads it, so even
+# `chezmoi status` does: templates, modify_ scripts, everything named .chezmoi*
+# (template parts, data, ignore, externals, config) and submodules.
+runs_when_read() {
+  [[ $1 == *.tmpl || $1 == *.tmpl.* || $1 =~ (^|/)\.chezmoi || $1 =~ (^|/)([a-z]+_)*modify_ || $1 == *.gitmodules ]]
+}
+
+# review_code DIR FROM TO: shows that code as changed between two git trees and
+# asks. True when there is none, or on a yes.
+review_code() {
+  local dir=$1 from=$2 to=$3 f rec meta all='' sub='' code=()
+  # A template that runs another file's text as a template makes every file code.
+  git -C "$dir" grep -qE 'includeTemplate|executeTemplate' "$to" -- 2>/dev/null && all=1
+  rec=$(mktemp) || return 1
+  git -C "$dir" diff --raw --no-renames --no-ext-diff -z "$from" "$to" > "$rec" || { rm -f "$rec"; return 1; }
+  while IFS= read -r -d '' meta && IFS= read -r -d '' f; do
+    # 160000 is a submodule: files from yet another repo.
+    [[ $meta == *160000* ]] && sub=1
+    if [[ -n $all || $meta == *160000* ]] || runs_when_read "$f"; then code+=("$f"); fi
+  done < "$rec"
+  rm -f "$rec"
+  ((${#code[@]})) || return 0
+  say "The repo brings code that chezmoi runs as you as soon as it reads the repo:" \
+      "Из репо приходит код, который chezmoi выполнит от твоего имени, как только прочитает репо:"
+  printf '  %q\n' "${code[@]}"
+  git -C "$dir" --literal-pathspecs diff --no-color --no-renames --no-ext-diff --no-textconv --text "$from" "$to" -- "${code[@]}" | plain
+  [[ -n $sub ]] && say "It also brings a submodule, another repo whose files are not shown here." \
+                       "Ещё приходит подмодуль, другой репо: его файлы здесь не показаны."
+  yes_to "Let it in?" "Впустить этот код?"
+}
 
 # First run, from the widget's own buttons: get chezmoi, then connect a repo.
 # Nothing is applied here: the repo's files reach this machine only on Apply.
@@ -35,12 +70,36 @@ fi
 cz=${CHEZMOI:-$(command -v chezmoi)} || true
 [[ -n $cz && -x $cz ]] || fail "chezmoi is not installed" "chezmoi не установлен"
 
+# connect URL: the repo is cloned beside its place and put there only once the
+# code in it has its yes; `chezmoi init URL` would run a config template at once.
+connect() {
+  local url=$1 dst tmp
+  if [[ $url =~ ^[A-Za-z0-9_-]+$ ]]; then url="https://github.com/$url/dotfiles.git"
+  elif [[ $url =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$ ]]; then url="https://github.com/${url%.git}.git"
+  elif [[ $url =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+/[^:]+$ ]]; then url="https://$url"; fi
+  dst=$("$cz" source-path) || fail "chezmoi source-path failed" "chezmoi source-path упал"
+  if [[ -e $dst ]] && ! rmdir -- "$dst" 2>/dev/null; then
+    fail "$dst is not empty, nothing was connected" "$dst не пустая, ничего не подключено"
+  fi
+  mkdir -p -- "$(dirname -- "$dst")" && tmp=$(mktemp -d "$dst.new-XXXXXX") || fail "no temporary folder" "нет временной папки"
+  # A plain variable for the trap, which runs after this function is gone.
+  clone_tmp=$tmp
+  trap 'rm -rf -- "$clone_tmp"' EXIT
+  git clone -q --recurse-submodules -- "$url" "$tmp/repo" || fail "could not connect the repo" "не удалось подключить репо"
+  if git -C "$tmp/repo" rev-parse -q --verify HEAD >/dev/null; then
+    review_code "$tmp/repo" "$(git -C "$tmp/repo" hash-object -t tree /dev/null)" HEAD \
+      || fail "Not connected. Nothing changed here." "Не подключено. Здесь ничего не изменилось."
+  fi
+  mv -T -- "$tmp/repo" "$dst" || fail "could not connect the repo" "не удалось подключить репо"
+  "$cz" init || fail "chezmoi init failed" "chezmoi init не удался"
+}
+
 if [[ ${1:-} == setup ]]; then
   say "Your dotfiles repo (a URL, or user/repo on GitHub). Leave empty to start a new one here:" \
       "Твой репо с конфигами (ссылка или user/repo на GitHub). Оставь пустым, чтобы начать новый тут:"
   read -r url || url=
   if [[ -n $url ]]; then
-    "$cz" init -- "$url" || fail "could not connect the repo" "не удалось подключить репо"
+    connect "$url"
     say "Connected. Press Apply in the widget to put its files on this machine." \
         "Подключено. Нажми «Применить» в виджете, чтобы файлы легли на этот комп."
   else
@@ -197,11 +256,13 @@ save() {
     g fetch -q origin || fail "GitHub is not reachable; saved here, will send next time" "GitHub недоступен; сохранено тут, отправлю в следующий раз"
     if (($(g rev-list --count 'HEAD..@{u}'))); then
       say "The other machine sent changes too: putting mine on top…" "С другого компа тоже пришли изменения: ставлю свои поверх…"
-      if ! g pull -q --rebase; then
-        g rebase --abort 2>/dev/null
-        fail "Both machines changed the same lines. Saved here, not sent. Press Apply, pick the version, then Send again." \
-             "Оба компа изменили одни и те же строки. Сохранено тут, не отправлено. Нажми «Применить», выбери версию, потом снова «Отправить»."
-      fi
+      bring_in
+      case $? in
+      1) fail "Saved here, not sent: the repo's new changes have to come in first. Press Send again to look at them once more." \
+              "Сохранено тут, не отправлено: сначала нужны новые изменения из репо. Нажми «Отправить» ещё раз, чтобы снова на них посмотреть." ;;
+      2) fail "Both machines changed the same lines. Saved here, not sent. Press Apply, pick the version, then Send again." \
+             "Оба компа изменили одни и те же строки. Сохранено тут, не отправлено. Нажми «Применить», выбери версию, потом снова «Отправить»." ;;
+      esac
     fi
     (($(g rev-list --count '@{u}..HEAD'))) && { g push -q || fail "push failed" "push не удался"; }
   fi
@@ -237,28 +298,77 @@ leftovers() {
 
 # What came from the repo is shown before anything changes here: the files
 # first, then, as a separate question, the scripts chezmoi would run as you.
-yes_to() { local answer; read -rp "$(say "$1 [y/N] " "$2 [y/N] ")" answer || answer=; [[ $answer == [yYдД]* ]]; }
+
+# Brings in the saves already fetched. Nothing of them is read by chezmoi
+# before the code in them has its yes: the popup's own checks read the repo too,
+# so a "no" must leave them out of it. 1 = a no, 2 = both sides changed the same lines.
+bring_in() {
+  local theirs base
+  theirs=$(g rev-parse '@{u}') && base=$(g merge-base HEAD "$theirs") || return 2
+  [[ $base == "$theirs" ]] && return 0
+  review_code "$src" "$base" "$theirs" || return 1
+  # Exactly the commit that was shown, not whatever is newest by now.
+  if ! g rebase -q --autostash "$theirs"; then g rebase --abort 2>/dev/null; return 2; fi
+  if [[ -f $src/.gitmodules ]]; then g submodule --quiet update --init --recursive || return 2; fi
+}
+
+# Files that tell an AI agent on this computer what to do or what it may run.
+agent_file() {
+  local p=$1 real
+  local re='(^|/)(\.(claude|agents|codex|gemini|cursor|copilot|windsurf|codeium|continue|aider|opencode|cline|clinerules|roo|kiro|goose|amp|junie|qwen|trae|factory|augment|crush|cursorrules|windsurfrules|mcp)([./_-]|$)|(claude|opencode|goose|crush|amp|github-copilot|codex|gemini|agents|io\.github\.[^/]*copilot[^/]*)(/|$)|(claude|claude\.local|agents|agents\.override|gemini|qwen|skill|copilot-instructions)\.md$|mcp[^/]*\.json$)'
+  [[ ${p,,} =~ $re ]] && return 0
+  # The same file reached through a folder that is a link.
+  real=$(realpath -m -- "$(dirname -- "$p")" 2>/dev/null) && [[ "${real,,}/$(basename -- "${p,,}")" =~ $re ]]
+}
+
+# put FILE...: these files and nothing else (no folder's contents, no scripts).
+put() { "$cz" apply --parent-dirs --recursive=false --exclude=scripts -- "$@"; }
 
 apply() {
-  local files scripts
-  say "Pulling…" "Скачиваю…"
-  "$cz" update --apply=false || fail "chezmoi update failed, nothing applied" "chezmoi update не удался, ничего не применено"
-  files=$("$cz" status --exclude=scripts) || fail "chezmoi status failed, nothing applied" "chezmoi status упал, ничего не применено"
+  local list scripts line f files=() agents=() rows=() agent_rows=()
+  if g rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
+    say "Fetching…" "Скачиваю…"
+    g fetch -q origin || fail "GitHub is not reachable, nothing applied" "GitHub недоступен, ничего не применено"
+    bring_in
+    case $? in
+      1) say "Not pulled. Nothing changed here." "Не скачано. Здесь ничего не изменилось."; return 0 ;;
+      2) fail "Could not put the repo's changes together with yours, nothing applied" "Не удалось соединить изменения из репо с твоими, ничего не применено" ;;
+    esac
+  fi
+  list=$("$cz" status --exclude=scripts --path-style=absolute) || fail "chezmoi status failed, nothing applied" "chezmoi status упал, ничего не применено"
   scripts=$("$cz" status --include=scripts) || fail "chezmoi status failed, nothing applied" "chezmoi status упал, ничего не применено"
-  if [[ -z $files && -z $scripts ]]; then say "Nothing to apply ✓" "Применять нечего ✓"; return 0; fi
-  if [[ -n $files ]]; then
+  while IFS= read -r line; do
+    f=${line:3}
+    [[ $f == /* ]] || continue
+    if [[ $f =~ [[:cntrl:]] ]]; then printf '  ! %q\n' "$f" >&2; continue; fi
+    if agent_file "${f#"$HOME"/}"; then agents+=("$f"); agent_rows+=("$line"); else files+=("$f"); rows+=("$line"); fi
+  done <<< "$list"
+  if ((! ${#files[@]} && ! ${#agents[@]})) && [[ -z $scripts ]]; then say "Nothing to apply ✓" "Применять нечего ✓"; return 0; fi
+  if ((${#files[@]})); then
     say "These files will change here:" "Эти файлы изменятся на этом компе:"
-    printf '%s\n' "$files"
+    printf '%s\n' "${rows[@]}"
     if yes_to "Apply them?" "Применить?"; then
-      "$cz" apply --exclude=scripts || fail "chezmoi apply failed" "chezmoi apply не удался"
+      put "${files[@]}" || fail "chezmoi apply failed" "chezmoi apply не удался"
       say "Files applied ✓" "Файлы применены ✓"
     else
       say "Files not changed" "Файлы не изменены"
     fi
   fi
+  if ((${#agents[@]})); then
+    say "These files change what AI agents on this computer are told or allowed to do:" \
+        "Эти файлы меняют указания и настройки ИИ-агентов на этом компе:"
+    "$cz" --color=false diff --no-pager --recursive=false --exclude=scripts -- "${agents[@]}" | plain
+    printf '%s\n' "${agent_rows[@]}"
+    if yes_to "Apply these too?" "Применить и их?"; then
+      put "${agents[@]}" || fail "chezmoi apply failed" "chezmoi apply не удался"
+      say "Agent files applied ✓" "Файлы агентов применены ✓"
+    else
+      say "Agent files not changed" "Файлы агентов не изменены"
+    fi
+  fi
   if [[ -n $scripts ]]; then
     say "The repo also has scripts that would run as you:" "В репо есть скрипты, которые запустятся от твоего имени:"
-    "$cz" --color=true diff --no-pager --include=scripts || fail "chezmoi diff failed, no script was run" "chezmoi diff упал, скрипты не запущены"
+    "$cz" --color=false diff --no-pager --include=scripts | plain || fail "chezmoi diff failed, no script was run" "chezmoi diff упал, скрипты не запущены"
     if yes_to "Run these scripts?" "Запустить эти скрипты?"; then
       "$cz" apply --include=scripts || fail "a script failed" "скрипт упал"
       say "Scripts run ✓" "Скрипты выполнены ✓"

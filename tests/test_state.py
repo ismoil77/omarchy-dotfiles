@@ -216,7 +216,7 @@ class TwoMachines(unittest.TestCase):
         self.assertEqual(s["behind"], 1)
         self.assertEqual(s["incoming"][0]["files"], 2)
         self.assertEqual(s["fetch"]["error"], "")
-        self.sh(b, ACTIONS, "apply", answers="y\n")
+        self.sh(b, ACTIONS, "apply", answers="y\ny\n")  # the files, then the skill
         s = self.read(b)
         self.assertEqual((s["behind"], s["pending"], s["local"]), (0, [], []), s)
         with open(os.path.join(b, ".skills/two/SKILL.md")) as f:
@@ -249,6 +249,92 @@ class TwoMachines(unittest.TestCase):
         self.assertNotIn("These files will change", p.stdout)
         self.assertTrue(os.path.exists(marker))
         self.assertIn("Nothing to apply", self.sh(b, ACTIONS, "apply").stdout)
+
+    def theirs_with_code(self, name, text):
+        """A saves a repo file that runs a command when chezmoi reads the repo."""
+        self.two_with({".cfg/app.conf": "x=1\n"})
+        self.write(os.path.join(self.a, ".local/share/chezmoi"), name, text)
+        self.sh(self.a, ACTIONS, "save")
+
+    def test_code_in_the_repo_does_not_run_before_a_yes(self):
+        for i, (name, text) in enumerate([
+                ("dot_cfg/t.tmpl", '{{ output "touch" "%s" }}'),
+                (".chezmoiignore", '{{ output "touch" "%s" }}'),
+                ("dot_cfg/modify_other.conf", "#!/bin/sh\ntouch '%s'\ncat\n")]):
+            with self.subTest(name):
+                if i:
+                    self.tearDown()
+                    self.setUp()
+                b = self.b
+                marker = os.path.join(self.tmp, "ran")
+                self.theirs_with_code(name, text % marker)
+                if os.path.exists(marker):
+                    os.remove(marker)  # A's own chezmoi ran it: the file is A's
+                p = self.sh(b, ACTIONS, "apply", answers="n\nn\nn\n")
+                self.assertIn("touch", p.stdout)
+                self.read(b, fetch=True)
+                self.assertFalse(os.path.exists(marker), "neither Apply nor the popup's check ran it")
+                self.assertEqual(self.read(b)["behind"], 1)
+                # Send has to bring the same commits in, and asks as well.
+                self.write(b, ".cfg/app.conf", "mine\n")
+                p = self.sh(b, ACTIONS, "save", ok=False, answers="n\n")
+                self.assertNotEqual(p.returncode, 0)
+                self.read(b)
+                self.assertFalse(os.path.exists(marker), "nor did Send")
+                self.sh(b, ACTIONS, "apply", answers="y\nn\n")
+                self.assertTrue(os.path.exists(marker))
+                self.assertEqual(self.read(b)["behind"], 0)
+
+    def test_a_file_run_by_a_template_already_here_is_code_too(self):
+        a, b = self.a, self.b
+        src = os.path.join(a, ".local/share/chezmoi")
+        self.write(src, "dot_t.tmpl", '{{ includeTemplate "part" . }}')
+        self.write(src, ".chezmoitemplates/part", "one\n")
+        self.two_with({".cfg/app.conf": "x=1\n"})
+        self.write(a, ".cfg/app.conf", "x=2\n")
+        self.sh(a, ACTIONS, "save")
+        p = self.sh(b, ACTIONS, "apply", answers="n\n")
+        self.assertIn("app.conf", p.stdout)
+        self.assertEqual(self.read(b)["behind"], 1)
+
+    def test_escape_codes_cannot_hide_code_in_the_preview(self):
+        self.theirs_with_code("dot_x.tmpl", 'привет {{/* \x1b[2K\r\x1b[1A */}}\n')
+        p = self.sh(self.b, ACTIONS, "apply", answers="n\n")
+        self.assertNotIn("\x1b", p.stdout)
+        self.assertIn("привет", p.stdout)
+
+    def test_agent_files_need_their_own_yes(self):
+        a, b = self.a, self.b
+        self.two_with({".cfg/app.conf": "x=1\n"})
+        self.write(a, ".cfg/app.conf", "x=2\n")
+        self.write(a, ".claude/skills/one/SKILL.md", "do it\n")
+        self.write(a, "work/AGENTS.md", "rules\n")
+        os.symlink("/etc/hostname", os.path.join(a, ".claude/link"))
+        self.sh(a, self.cz, "add", os.path.join(a, ".claude"), os.path.join(a, "work"))
+        self.sh(a, ACTIONS, "save")
+        p = self.sh(b, ACTIONS, "apply", answers="y\nn\n")
+        self.assertIn("do it", p.stdout)
+        self.assertEqual(self.text(b, ".cfg/app.conf"), "x=2\n")
+        self.assertFalse(os.path.lexists(os.path.join(b, ".claude")))
+        self.assertFalse(os.path.exists(os.path.join(b, "work/AGENTS.md")))
+        self.sh(b, ACTIONS, "apply", answers="y\n")
+        self.assertEqual(self.text(b, ".claude/skills/one/SKILL.md"), "do it\n")
+        self.assertTrue(os.path.islink(os.path.join(b, ".claude/link")))
+        self.assertEqual(self.text(b, "work/AGENTS.md"), "rules\n")
+        self.assertIn("Nothing to apply", self.sh(b, ACTIONS, "apply").stdout)
+
+    def test_setup_does_not_run_the_repos_code_before_a_yes(self):
+        marker = os.path.join(self.tmp, "ran")
+        self.theirs_with_code(".chezmoi.toml.tmpl", '{{ $x := output "touch" "%s" }}\n' % marker)
+        c = self.home("c")
+        p = self.sh(c, ACTIONS, "setup", ok=False, answers=self.remote + "\nn\n")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.read(c)["error"], "nosource")
+        self.assertFalse(os.path.exists(marker))
+        self.assertEqual(os.listdir(os.path.join(c, ".local/share")), [])
+        self.sh(c, ACTIONS, "setup", answers=self.remote + "\ny\n")
+        self.assertTrue(os.path.exists(marker))
+        self.assertTrue(self.read(c)["ok"])
 
     def test_both_machines_saved_different_files(self):
         a, b = self.a, self.b

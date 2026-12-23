@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.5
+
+- Code that chezmoi runs while reading the repo (templates, `modify_` scripts, `.chezmoi*` files, submodules) is shown before it is pulled. On a no it stays out of the local repo, so the popup's own checks cannot run it either. Apply, Send and the first "Connect a repo" all ask.
+- Files for AI agents (`~/.claude`, `~/.codex`, `AGENTS.md`, MCP settings and the like) have their own question in Apply, with the difference shown.
+- Control characters in text from the repo are replaced before it is printed, so they cannot hide a line in the terminal.
+
 ## 1.5.4
 
 - Files deleted on this computer no longer stay in "Not sent" forever: Send lists them and, on a yes, takes them out of the repo too. The default is no.
