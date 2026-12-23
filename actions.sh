@@ -4,8 +4,8 @@
 #   actions.sh setup            connect a dotfiles repo, or start an empty one (first run)
 #   actions.sh save             re-add edits, add new files in dotfiles.watch, take files
 #                               deleted here out of the repo on a yes, commit, push
-#   actions.sh apply            fetch the repo; new template code is shown and pulled only on
-#                               a yes; then files, AI agent files and scripts, each on its own yes
+#   actions.sh apply            fetch the repo; what is new is shown and let in only on a yes;
+#                               then files, AI agent files, downloads and scripts, each on its own yes
 #   actions.sh diff             what is not saved here, then what came from the repo
 #   actions.sh diff local PATH  one file: the edit made on this machine
 #   actions.sh diff pending PATH  one file: what apply would write
@@ -37,47 +37,30 @@ show() {
   return "$ok"
 }
 
-# Files of the repo that can run a command as soon as chezmoi reads it, so even
-# `chezmoi status` does: templates, modify_ scripts, everything named .chezmoi*
-# (template parts, data, ignore, externals, config) and submodules.
-runs_when_read() {
-  [[ $1 == *.tmpl || $1 == *.tmpl.* || $1 =~ (^|/)\.chezmoi || $1 =~ (^|/)([a-z]+_)*modify_ || $1 == *.gitmodules ]]
-}
-
-# Whether code in tree $2 can use files that are not code by name: a template
-# that includes or runs another file, or a modify_ script. 0 yes, 1 no, 2 unknown.
-code_uses_files() {
-  git -C "$1" grep -qaE 'include|executeTemplate|output|[sS]ource(Dir|File)|workingTree' "$2" -- '*.tmpl*' '*.chezmoi*'
-  case $? in 0) return 0 ;; 1) ;; *) return 2 ;; esac
-  git -C "$1" grep -qa '' "$2" -- '*modify_*'
-  case $? in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
-}
-
-# review_code DIR FROM TO: shows that code as changed between two git trees and
-# asks. True when there is none, or on a yes. If it cannot be shown, the script
-# ends here: no question about something unseen.
-review_code() {
-  local dir=$1 from=$2 to=$3 f rec meta all='' sub='' code=()
-  unseen() { fail "The repo's new code could not be shown, so nothing was brought in" "Не удалось показать новый код из репо, поэтому ничего не скачано"; }
-  code_uses_files "$dir" "$to"
-  case $? in 0) all=1 ;; 1) ;; *) unseen ;; esac
+# review DIR FROM TO: shows everything that differs between two git trees and
+# asks. True when nothing does, or on a yes. All of it, not only templates: a
+# template, hook or link already on this computer can run any file of the repo
+# as soon as chezmoi reads it. If it cannot be shown, the script ends here.
+review() {
+  local dir=$1 from=$2 to=$3 f rec meta sub='' files=()
+  unseen() { fail "The repo's changes could not be shown, so nothing was brought in" "Не удалось показать изменения из репо, поэтому ничего не принято"; }
   rec=$(mktemp) || unseen
-  git -C "$dir" diff --raw --no-renames --no-ext-diff --ignore-submodules=none -z "$from" "$to" > "$rec" || { rm -f "$rec"; unseen; }
+  git -C "$dir" diff --raw --no-relative --no-renames --no-ext-diff --ignore-submodules=none -z "$from" "$to" > "$rec" || { rm -f "$rec"; unseen; }
   while IFS= read -r -d '' meta && IFS= read -r -d '' f; do
     # 160000 is a submodule: files from yet another repo.
     [[ $meta == *160000* ]] && sub=1
-    if [[ -n $all || $meta == *160000* ]] || runs_when_read "$f"; then code+=("$f"); fi
+    files+=("$f")
   done < "$rec"
   rm -f "$rec"
-  ((${#code[@]})) || return 0
-  say "The repo brings code that chezmoi runs as you as soon as it reads the repo, or files that code can use:" \
-      "Из репо приходит код, который chezmoi выполнит от твоего имени, как только прочитает репо, или файлы для такого кода:"
-  printf '  %q\n' "${code[@]}"
-  show "${#code[@]}" git -C "$dir" --literal-pathspecs diff --no-color --no-renames --no-ext-diff --no-textconv --text \
-    --submodule=short --ignore-submodules=none "$from" "$to" -- "${code[@]}" || unseen
+  ((${#files[@]})) || return 0
+  show "${#files[@]}" git -C "$dir" diff --no-color --no-relative --no-renames --no-ext-diff --no-textconv --text \
+    --submodule=short --ignore-submodules=none "$from" "$to" || unseen
+  say "This comes from the repo. chezmoi may run some of it as you as soon as it is here, before the next questions:" \
+      "Это приходит из репо. Часть chezmoi может выполнить от твоего имени, как только примешь, ещё до следующих вопросов:"
+  printf '  %q\n' "${files[@]}"
   [[ -n $sub ]] && say "It names a submodule, another repo. Its files are not shown, so the widget does not download them." \
                        "Там указан подмодуль, другой репо. Его файлы не показаны, поэтому виджет их не скачивает."
-  yes_to "Let it in?" "Впустить этот код?"
+  yes_to "Let it in?" "Принять?"
 }
 
 # First run, from the widget's own buttons: get chezmoi, then connect a repo.
@@ -95,7 +78,7 @@ cz=${CHEZMOI:-$(command -v chezmoi)} || true
 [[ -n $cz && -x $cz ]] || fail "chezmoi is not installed" "chezmoi не установлен"
 
 # connect URL: the repo is cloned beside its place and put there only once the
-# code in it has its yes; `chezmoi init URL` would run a config template at once.
+# repo is shown and has its yes; `chezmoi init URL` would run a config template at once.
 connect() {
   local url=$1 dst tmp
   if [[ $url =~ ^[A-Za-z0-9_-]+$ ]]; then url="https://github.com/$url/dotfiles.git"
@@ -111,7 +94,7 @@ connect() {
   trap 'rm -rf -- "$clone_tmp"' EXIT
   git -c submodule.recurse=false clone -q --no-recurse-submodules -- "$url" "$tmp/repo" || fail "could not connect the repo" "не удалось подключить репо"
   if git -C "$tmp/repo" rev-parse -q --verify HEAD >/dev/null; then
-    review_code "$tmp/repo" "$(git -C "$tmp/repo" hash-object -t tree /dev/null)" HEAD \
+    review "$tmp/repo" "$(git -C "$tmp/repo" hash-object -t tree /dev/null)" HEAD \
       || fail "Not connected. Nothing changed here." "Не подключено. Здесь ничего не изменилось."
   fi
   mv -T -- "$tmp/repo" "$dst" || fail "could not connect the repo" "не удалось подключить репо"
@@ -330,13 +313,13 @@ leftovers() {
 # first, then, as a separate question, the scripts chezmoi would run as you.
 
 # Brings in the saves already fetched. Nothing of them is read by chezmoi
-# before the code in them has its yes: the popup's own checks read the repo too,
+# before all of it is shown and has its yes: the popup's own checks read the repo too,
 # so a "no" must leave them out of it. 1 = a no, 2 = both sides changed the same lines.
 bring_in() {
   local theirs base
   theirs=$(g rev-parse '@{u}') && base=$(g merge-base HEAD "$theirs") || return 2
   [[ $base == "$theirs" ]] && return 0
-  review_code "$src" "$base" "$theirs" || return 1
+  review "$src" "$base" "$theirs" || return 1
   # Exactly the commit that was shown, not whatever is newest by now.
   # Submodules are left alone: nobody has seen what is in them.
   if ! g -c submodule.recurse=false rebase -q --autostash "$theirs"; then g rebase --abort 2>/dev/null; return 2; fi

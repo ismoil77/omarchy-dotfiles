@@ -216,7 +216,7 @@ class TwoMachines(unittest.TestCase):
         self.assertEqual(s["behind"], 1)
         self.assertEqual(s["incoming"][0]["files"], 2)
         self.assertEqual(s["fetch"]["error"], "")
-        self.sh(b, ACTIONS, "apply", answers="y\ny\n")  # the files, then the skill
+        self.sh(b, ACTIONS, "apply", answers="y\ny\ny\n")  # let it in, the files, then the skill
         s = self.read(b)
         self.assertEqual((s["behind"], s["pending"], s["local"]), (0, [], []), s)
         with open(os.path.join(b, ".skills/two/SKILL.md")) as f:
@@ -234,12 +234,12 @@ class TwoMachines(unittest.TestCase):
 
         # No answer: nothing here changes, no script runs.
         p = self.sh(b, ACTIONS, "apply")
-        self.assertIn(".cfg/app.conf", p.stdout)
+        self.assertIn("dot_cfg/app.conf", p.stdout)
         self.assertEqual(self.text(b, ".cfg/app.conf"), "x=1\n")
         self.assertFalse(os.path.exists(marker))
 
-        # Yes to the files, no to the script: the script is shown and left alone.
-        p = self.sh(b, ACTIONS, "apply", answers="y\nn\n")
+        # Let it in, yes to the files, no to the script: it is shown and left alone.
+        p = self.sh(b, ACTIONS, "apply", answers="y\ny\nn\n")
         self.assertIn("touch", p.stdout)
         self.assertEqual(self.text(b, ".cfg/app.conf"), "x=2\n")
         self.assertFalse(os.path.exists(marker))
@@ -377,7 +377,7 @@ class TwoMachines(unittest.TestCase):
         self.theirs_with_code("dot_x.tmpl", "one\n")
         def run(env):
             return subprocess.run([ACTIONS, "apply"], env=env, cwd=b, capture_output=True, text=True, input="y\n" * 5)
-        for when in ("--text", "--raw", "grep"):
+        for when in ("--text", "--raw"):
             p = run(self.with_broken(b, "git", " %s " % when))
             self.assertNotEqual(p.returncode, 0, when)
             self.assertIn("could not be shown", p.stderr)
@@ -410,6 +410,40 @@ class TwoMachines(unittest.TestCase):
         self.assertIn("echo two", p.stdout)
         self.assertEqual(self.read(b)["behind"], 1)
 
+    def test_code_only_on_this_computer_cannot_run_a_new_helper_unseen(self):
+        """The template or hook is here, not in what comes from the repo; the helper it runs is."""
+        def commit(b):
+            self.sh(b, "git", "-C", self.src(b), "add", ".")
+            self.sh(b, "git", "-C", self.src(b), "commit", "-qm", "mine")
+        call = '{{ output "sh" (joinPath .chezmoi.sourceDir "bin/x") }}'
+        cases = {
+            "committed": lambda b: (self.write(self.src(b), "dot_t.tmpl", call), commit(b)),
+            "edited": lambda b: (self.write(self.src(b), "dot_t.tmpl", "x"), commit(b), self.write(self.src(b), "dot_t.tmpl", call)),
+            "untracked": lambda b: self.write(self.src(b), "dot_t.tmpl", call),
+            "hook": lambda b: self.write(b, ".config/chezmoi/chezmoi.toml",
+                                         '[hooks.read-source-state.pre]\ncommand = "sh"\nargs = ["%s/bin/x"]\n' % self.src(b)),
+        }
+        for i, (name, make) in enumerate(cases.items()):
+            with self.subTest(name):
+                if i:
+                    self.tearDown()
+                    self.setUp()
+                a, b = self.a, self.b
+                marker = os.path.join(self.tmp, "ran")
+                self.write(self.src(a), "bin/x", "true\n")
+                self.write(self.src(a), ".chezmoiignore", "bin\n")
+                self.two_with({".cfg/app.conf": "x=1\n"})
+                make(b)
+                self.write(self.src(a), "bin/x", "touch '%s'\n" % marker)
+                self.sh(a, ACTIONS, "save")
+                p = self.sh(b, ACTIONS, "apply", answers="n\n")
+                self.assertIn("touch", p.stdout)
+                self.read(b, fetch=True)
+                self.assertFalse(os.path.exists(marker))
+                self.assertEqual(self.read(b)["behind"], 1)
+                self.sh(b, ACTIONS, "apply", answers="y\n")
+                self.assertTrue(os.path.exists(marker), "the case is real: after a yes it runs")
+
     def test_agent_files_need_their_own_yes(self):
         a, b = self.a, self.b
         self.two_with({".cfg/app.conf": "x=1\n"})
@@ -419,8 +453,8 @@ class TwoMachines(unittest.TestCase):
         os.symlink("/etc/hostname", os.path.join(a, ".claude/link"))
         self.sh(a, self.cz, "add", os.path.join(a, ".claude"), os.path.join(a, "work"))
         self.sh(a, ACTIONS, "save")
-        p = self.sh(b, ACTIONS, "apply", answers="y\nn\n")
-        self.assertIn("do it", p.stdout)
+        p = self.sh(b, ACTIONS, "apply", answers="y\ny\nn\n")
+        self.assertIn("do it", p.stdout.partition("AI agents")[2])
         self.assertEqual(self.text(b, ".cfg/app.conf"), "x=2\n")
         self.assertFalse(os.path.lexists(os.path.join(b, ".claude")))
         self.assertFalse(os.path.exists(os.path.join(b, "work/AGENTS.md")))
@@ -458,7 +492,7 @@ class TwoMachines(unittest.TestCase):
         self.sh(a, ACTIONS, "save")
         self.write(b, ".cfg/two", "2b\n")
         # B's save puts its commit on top of A's instead of failing the push.
-        self.sh(b, ACTIONS, "save")
+        self.sh(b, ACTIONS, "save", answers="y\n")
         s = self.read(b, fetch=True)
         self.assertEqual((s["ahead"], s["behind"]), (0, 0), s)
         self.assertEqual(s["pending"], [{"path": "~/.cfg/one", "kind": "modified"}])
@@ -705,7 +739,7 @@ class TwoMachines(unittest.TestCase):
         self.sh(a, ACTIONS, "save")
         # Machine B has chezmoi and nothing else: the widget's "Connect a repo".
         self.assertEqual(self.read(b)["error"], "nosource")
-        p = subprocess.run([ACTIONS, "setup"], env=self.env(b), cwd=b, capture_output=True, text=True, input=self.remote + "\n")
+        p = subprocess.run([ACTIONS, "setup"], env=self.env(b), cwd=b, capture_output=True, text=True, input=self.remote + "\ny\n")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertFalse(os.path.exists(os.path.join(b, ".cfg/one")), "nothing is applied by setup")
         s = self.read(b)
