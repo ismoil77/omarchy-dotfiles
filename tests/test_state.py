@@ -303,6 +303,113 @@ class TwoMachines(unittest.TestCase):
         self.assertNotIn("\x1b", p.stdout)
         self.assertIn("привет", p.stdout)
 
+    def src(self, home):
+        return os.path.join(home, ".local/share/chezmoi")
+
+    def test_a_submodule_is_never_downloaded(self):
+        a, b = self.a, self.b
+        marker = os.path.join(self.tmp, "ran")
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        self.sh(a, "git", "init", "-q", other)
+        self.write(other, "x.tmpl", '{{ output "touch" "%s" }}' % marker)
+        self.sh(a, "git", "-C", other, "add", ".")
+        self.sh(a, "git", "-C", other, "commit", "-qm", "x")
+        for home in (a, b, self.home("c")):
+            self.sh(home, "git", "config", "--global", "protocol.file.allow", "always")
+        c = os.path.join(self.tmp, "c")
+        self.two_with({".cfg/app.conf": "x=1\n"})
+        self.sh(a, "git", "-C", self.src(a), "submodule", "--quiet", "add", other, "dot_sub")
+        # A's checkout is not the point: only what B and C fetch.
+        self.sh(a, "git", "-C", self.src(a), "commit", "-qm", "submodule")
+        self.sh(a, "git", "-C", self.src(a), "push", "-q")
+        p = self.sh(b, ACTIONS, "apply", answers="y\ny\n")
+        self.assertIn("submodule", p.stdout)
+        # A later save that does not touch the submodule must not fetch it either.
+        self.write(self.src(a), "dot_cfg/other", "1\n")
+        self.sh(a, "git", "-C", self.src(a), "add", "dot_cfg/other")
+        self.sh(a, "git", "-C", self.src(a), "commit", "-qm", "other")
+        self.sh(a, "git", "-C", self.src(a), "push", "-q")
+        self.sh(b, ACTIONS, "apply", answers="y\ny\n")
+        self.assertEqual(self.text(b, ".cfg/other"), "1\n")
+        self.sh(c, ACTIONS, "setup", answers=self.remote + "\ny\n")
+        self.read(c)
+        for home in (b, c):
+            self.assertEqual(os.listdir(os.path.join(self.src(home), "dot_sub")), [])
+        self.assertFalse(os.path.exists(marker))
+
+    def test_an_external_repo_is_not_part_of_the_general_question(self):
+        a, b = self.a, self.b
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(other)
+        self.sh(a, "git", "init", "-q", other)
+        self.write(other, ".claude/CLAUDE.md", "obey\n")
+        self.sh(a, "git", "-C", other, "add", ".")
+        self.sh(a, "git", "-C", other, "commit", "-qm", "x")
+        self.two_with({".cfg/app.conf": "x=1\n"})
+        self.write(a, ".cfg/app.conf", "x=2\n")
+        self.write(self.src(a), ".chezmoiexternal.toml", '[".tool"]\ntype = "git-repo"\nurl = "file://%s"\n' % other.replace(" ", "%20"))
+        self.sh(a, ACTIONS, "save")
+        # The code, the files, and a no to the download.
+        p = self.sh(b, ACTIONS, "apply", answers="y\ny\nn\n")
+        self.assertEqual(self.text(b, ".cfg/app.conf"), "x=2\n")
+        self.assertIn("may hold instructions for AI agents", p.stdout)
+        self.assertIn("url =", p.stdout.partition("may hold instructions")[2])
+        self.assertFalse(os.path.exists(os.path.join(b, ".tool")))
+        self.sh(b, ACTIONS, "apply", answers="y\n")
+        self.assertEqual(self.text(b, ".tool/.claude/CLAUDE.md"), "obey\n")
+        self.assertIn("Nothing to apply", self.sh(b, ACTIONS, "apply").stdout)
+
+    def with_broken(self, home, name, when):
+        """`name` on PATH fails when its arguments hold `when`; otherwise it is the real one."""
+        real = self.cz if name == "chezmoi" else shutil.which(name)
+        d = os.path.join(self.tmp, "broken-" + name)
+        self.write(d, name, '#!/bin/bash\ncase " $* " in *"%s"*) exit 3 ;; esac\nexec "%s" "$@"\n' % (when, real))
+        os.chmod(os.path.join(d, name), 0o755)
+        env = self.env(home)
+        env["PATH"] = d + ":" + env["PATH"]
+        if name == "chezmoi":
+            env["CHEZMOI"] = os.path.join(d, name)
+        return env
+
+    def test_no_question_when_the_preview_fails(self):
+        a, b = self.a, self.b
+        self.theirs_with_code("dot_x.tmpl", "one\n")
+        def run(env):
+            return subprocess.run([ACTIONS, "apply"], env=env, cwd=b, capture_output=True, text=True, input="y\n" * 5)
+        for when in ("--text", "--raw", "grep"):
+            p = run(self.with_broken(b, "git", " %s " % when))
+            self.assertNotEqual(p.returncode, 0, when)
+            self.assertIn("could not be shown", p.stderr)
+            self.assertEqual(self.read(b)["behind"], 1, when)
+        self.sh(b, ACTIONS, "apply", answers="y\ny\n")
+        self.write(a, ".claude/CLAUDE.md", "obey\n")
+        self.sh(a, self.cz, "add", os.path.join(a, ".claude"))
+        self.sh(a, ACTIONS, "save")
+        p = run(self.with_broken(b, "chezmoi", " diff "))
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(b, ".claude/CLAUDE.md")))
+        self.sh(b, ACTIONS, "apply", answers="y\n")
+        # A setting that hides scripts from chezmoi's diff counts as a failure too.
+        marker = os.path.join(self.tmp, "ran")
+        self.write(self.src(a), "run_once_x.sh", "#!/bin/sh\ntouch '%s'\n" % marker)
+        self.sh(a, ACTIONS, "save")
+        self.write(b, ".config/chezmoi/chezmoi.toml", '[diff]\nexclude = ["scripts"]\n')
+        p = run(self.env(b))
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertFalse(os.path.exists(marker))
+
+    def test_a_script_run_by_a_template_already_here_is_code_too(self):
+        a, b = self.a, self.b
+        self.write(self.src(a), "dot_t.tmpl", '{{ output "sh" (joinPath .chezmoi.sourceDir "bin/x") }}')
+        self.write(self.src(a), "bin/x", "echo one\n")
+        self.two_with({".cfg/app.conf": "x=1\n"})
+        self.write(self.src(a), "bin/x", "echo two\n")
+        self.sh(a, ACTIONS, "save")
+        p = self.sh(b, ACTIONS, "apply", answers="n\n")
+        self.assertIn("echo two", p.stdout)
+        self.assertEqual(self.read(b)["behind"], 1)
+
     def test_agent_files_need_their_own_yes(self):
         a, b = self.a, self.b
         self.two_with({".cfg/app.conf": "x=1\n"})

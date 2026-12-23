@@ -25,6 +25,18 @@ yes_to() { local answer; read -rp "$(say "$1 [y/N] " "$2 [y/N] ")" answer || ans
 # it in the terminal (tab and newline stay, UTF-8 letters too).
 plain() { LC_ALL=C sed -E 's/\xc2[\x80-\x9f]/?/g; s/[\x01-\x08\x0b-\x1f\x7f]/?/g'; }
 
+# show N COMMAND...: prints a diff before a question about it. False when the
+# command fails or shows fewer than N files (a diff setting can hide some):
+# then there must be no question. Lines of a file never start with "diff --git".
+show() {
+  local want=$1 out ok=1
+  shift
+  out=$(mktemp) || return 1
+  if "$@" > "$out" && (($(grep -ac '^diff --git ' "$out") >= want)); then plain < "$out" && ok=0; fi
+  rm -f "$out"
+  return "$ok"
+}
+
 # Files of the repo that can run a command as soon as chezmoi reads it, so even
 # `chezmoi status` does: templates, modify_ scripts, everything named .chezmoi*
 # (template parts, data, ignore, externals, config) and submodules.
@@ -32,14 +44,25 @@ runs_when_read() {
   [[ $1 == *.tmpl || $1 == *.tmpl.* || $1 =~ (^|/)\.chezmoi || $1 =~ (^|/)([a-z]+_)*modify_ || $1 == *.gitmodules ]]
 }
 
+# Whether code in tree $2 can use files that are not code by name: a template
+# that includes or runs another file, or a modify_ script. 0 yes, 1 no, 2 unknown.
+code_uses_files() {
+  git -C "$1" grep -qaE 'include|executeTemplate|output|[sS]ource(Dir|File)|workingTree' "$2" -- '*.tmpl*' '*.chezmoi*'
+  case $? in 0) return 0 ;; 1) ;; *) return 2 ;; esac
+  git -C "$1" grep -qa '' "$2" -- '*modify_*'
+  case $? in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
+}
+
 # review_code DIR FROM TO: shows that code as changed between two git trees and
-# asks. True when there is none, or on a yes.
+# asks. True when there is none, or on a yes. If it cannot be shown, the script
+# ends here: no question about something unseen.
 review_code() {
   local dir=$1 from=$2 to=$3 f rec meta all='' sub='' code=()
-  # A template that runs another file's text as a template makes every file code.
-  git -C "$dir" grep -qE 'includeTemplate|executeTemplate' "$to" -- 2>/dev/null && all=1
-  rec=$(mktemp) || return 1
-  git -C "$dir" diff --raw --no-renames --no-ext-diff -z "$from" "$to" > "$rec" || { rm -f "$rec"; return 1; }
+  unseen() { fail "The repo's new code could not be shown, so nothing was brought in" "Не удалось показать новый код из репо, поэтому ничего не скачано"; }
+  code_uses_files "$dir" "$to"
+  case $? in 0) all=1 ;; 1) ;; *) unseen ;; esac
+  rec=$(mktemp) || unseen
+  git -C "$dir" diff --raw --no-renames --no-ext-diff --ignore-submodules=none -z "$from" "$to" > "$rec" || { rm -f "$rec"; unseen; }
   while IFS= read -r -d '' meta && IFS= read -r -d '' f; do
     # 160000 is a submodule: files from yet another repo.
     [[ $meta == *160000* ]] && sub=1
@@ -47,12 +70,13 @@ review_code() {
   done < "$rec"
   rm -f "$rec"
   ((${#code[@]})) || return 0
-  say "The repo brings code that chezmoi runs as you as soon as it reads the repo:" \
-      "Из репо приходит код, который chezmoi выполнит от твоего имени, как только прочитает репо:"
+  say "The repo brings code that chezmoi runs as you as soon as it reads the repo, or files that code can use:" \
+      "Из репо приходит код, который chezmoi выполнит от твоего имени, как только прочитает репо, или файлы для такого кода:"
   printf '  %q\n' "${code[@]}"
-  git -C "$dir" --literal-pathspecs diff --no-color --no-renames --no-ext-diff --no-textconv --text "$from" "$to" -- "${code[@]}" | plain
-  [[ -n $sub ]] && say "It also brings a submodule, another repo whose files are not shown here." \
-                       "Ещё приходит подмодуль, другой репо: его файлы здесь не показаны."
+  show "${#code[@]}" git -C "$dir" --literal-pathspecs diff --no-color --no-renames --no-ext-diff --no-textconv --text \
+    --submodule=short --ignore-submodules=none "$from" "$to" -- "${code[@]}" || unseen
+  [[ -n $sub ]] && say "It names a submodule, another repo. Its files are not shown, so the widget does not download them." \
+                       "Там указан подмодуль, другой репо. Его файлы не показаны, поэтому виджет их не скачивает."
   yes_to "Let it in?" "Впустить этот код?"
 }
 
@@ -85,7 +109,7 @@ connect() {
   # A plain variable for the trap, which runs after this function is gone.
   clone_tmp=$tmp
   trap 'rm -rf -- "$clone_tmp"' EXIT
-  git clone -q --recurse-submodules -- "$url" "$tmp/repo" || fail "could not connect the repo" "не удалось подключить репо"
+  git -c submodule.recurse=false clone -q --no-recurse-submodules -- "$url" "$tmp/repo" || fail "could not connect the repo" "не удалось подключить репо"
   if git -C "$tmp/repo" rev-parse -q --verify HEAD >/dev/null; then
     review_code "$tmp/repo" "$(git -C "$tmp/repo" hash-object -t tree /dev/null)" HEAD \
       || fail "Not connected. Nothing changed here." "Не подключено. Здесь ничего не изменилось."
@@ -256,7 +280,7 @@ save() {
   if ! g rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
     g push -q -u origin HEAD || fail "push failed" "push не удался"
   else
-    g fetch -q origin || fail "GitHub is not reachable; saved here, will send next time" "GitHub недоступен; сохранено тут, отправлю в следующий раз"
+    g fetch -q --no-recurse-submodules origin || fail "GitHub is not reachable; saved here, will send next time" "GitHub недоступен; сохранено тут, отправлю в следующий раз"
     if (($(g rev-list --count 'HEAD..@{u}'))); then
       say "The other machine sent changes too: putting mine on top…" "С другого компа тоже пришли изменения: ставлю свои поверх…"
       bring_in
@@ -314,8 +338,8 @@ bring_in() {
   [[ $base == "$theirs" ]] && return 0
   review_code "$src" "$base" "$theirs" || return 1
   # Exactly the commit that was shown, not whatever is newest by now.
-  if ! g rebase -q --autostash "$theirs"; then g rebase --abort 2>/dev/null; return 2; fi
-  if [[ -f $src/.gitmodules ]]; then g submodule --quiet update --init --recursive || return 2; fi
+  # Submodules are left alone: nobody has seen what is in them.
+  if ! g -c submodule.recurse=false rebase -q --autostash "$theirs"; then g rebase --abort 2>/dev/null; return 2; fi
 }
 
 # Files that tell an AI agent on this computer what to do or what it may run.
@@ -328,28 +352,48 @@ agent_file() {
 }
 
 # put FILE...: these files and nothing else (no folder's contents, no scripts).
-put() { "$cz" apply --parent-dirs --recursive=false --exclude=scripts -- "$@"; }
+put() { "$cz" apply --parent-dirs --recursive=false --exclude=scripts,externals -- "$@"; }
+
+# Where the externals come from: the files that name them, as they are in the repo.
+external_sources() {
+  local f names=()
+  mapfile -d '' -t names < <(g ls-files -z -- '*.chezmoiexternal*')
+  ((${#names[@]})) || return 1
+  for f in "${names[@]}"; do
+    [[ -f $src/$f ]] || continue
+    printf '  %q:\n' "$f"
+    plain < "$src/$f" || return 1
+  done
+}
 
 apply() {
-  local list scripts line f files=() agents=() rows=() agent_rows=()
+  local list scripts line f outside files=() agents=() rows=() agent_rows=() externals=() external_rows=()
   if g rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
     say "Fetching…" "Скачиваю…"
-    g fetch -q origin || fail "GitHub is not reachable, nothing applied" "GitHub недоступен, ничего не применено"
+    g fetch -q --no-recurse-submodules origin || fail "GitHub is not reachable, nothing applied" "GitHub недоступен, ничего не применено"
     bring_in
     case $? in
       1) say "Not pulled. Nothing changed here." "Не скачано. Здесь ничего не изменилось."; return 0 ;;
       2) fail "Could not put the repo's changes together with yours, nothing applied" "Не удалось соединить изменения из репо с твоими, ничего не применено" ;;
     esac
   fi
-  list=$("$cz" status --exclude=scripts --path-style=absolute) || fail "chezmoi status failed, nothing applied" "chezmoi status упал, ничего не применено"
+  outside=$("$cz" status --include=externals --path-style=absolute) || fail "chezmoi status failed, nothing applied" "chezmoi status упал, ничего не применено"
+  list=$("$cz" status --exclude=scripts,externals --path-style=absolute) || fail "chezmoi status failed, nothing applied" "chezmoi status упал, ничего не применено"
   scripts=$("$cz" status --include=scripts) || fail "chezmoi status failed, nothing applied" "chezmoi status упал, ничего не применено"
   while IFS= read -r line; do
     f=${line:3}
-    [[ $f == /* ]] || continue
+    # Column 2 is what apply would do; blank means nothing.
+    [[ $f == /* && ${line:1:1} != " " ]] || continue
     if [[ $f =~ [[:cntrl:]] ]]; then printf '  ! %q\n' "$f" >&2; continue; fi
     if agent_file "${f#"$HOME"/}"; then agents+=("$f"); agent_rows+=("$line"); else files+=("$f"); rows+=("$line"); fi
   done <<< "$list"
-  if ((! ${#files[@]} && ! ${#agents[@]})) && [[ -z $scripts ]]; then say "Nothing to apply ✓" "Применять нечего ✓"; return 0; fi
+  while IFS= read -r line; do
+    f=${line:3}
+    [[ $f == /* && ${line:1:1} != " " ]] || continue
+    if [[ $f =~ [[:cntrl:]] ]]; then printf '  ! %q\n' "$f" >&2; continue; fi
+    externals+=("$f"); external_rows+=("$line")
+  done <<< "$outside"
+  if ((! ${#files[@]} && ! ${#agents[@]} && ! ${#externals[@]})) && [[ -z $scripts ]]; then say "Nothing to apply ✓" "Применять нечего ✓"; return 0; fi
   if ((${#files[@]})); then
     say "These files will change here:" "Эти файлы изменятся на этом компе:"
     printf '%s\n' "${rows[@]}"
@@ -363,7 +407,8 @@ apply() {
   if ((${#agents[@]})); then
     say "These files change what AI agents on this computer are told or allowed to do:" \
         "Эти файлы меняют указания и настройки ИИ-агентов на этом компе:"
-    "$cz" --color=false diff --no-pager --recursive=false --exclude=scripts -- "${agents[@]}" | plain
+    show "${#agents[@]}" "$cz" --color=false diff --no-pager --use-builtin-diff --recursive=false --exclude=scripts,externals -- "${agents[@]}" \
+      || fail "Their changes could not be shown, so they were not applied" "Не удалось показать изменения, поэтому эти файлы не применены"
     printf '%s\n' "${agent_rows[@]}"
     if yes_to "Apply these too?" "Применить и их?"; then
       put "${agents[@]}" || fail "chezmoi apply failed" "chezmoi apply не удался"
@@ -372,9 +417,21 @@ apply() {
       say "Agent files not changed" "Файлы агентов не изменены"
     fi
   fi
+  if ((${#externals[@]})); then
+    say "The repo also names downloads from other places. What is inside is not shown here, and it may hold instructions for AI agents:" \
+        "В репо указаны ещё и загрузки из других мест. Их содержимое здесь не показано, в нём могут быть указания для ИИ-агентов:"
+    printf '%s\n' "${external_rows[@]}"
+    external_sources || fail "Their addresses could not be shown, so they were not applied" "Не удалось показать их адреса, поэтому они не применены"
+    if yes_to "Put them on this computer?" "Положить их на этот компьютер?"; then
+      "$cz" apply --parent-dirs --recursive=false --include=externals -- "${externals[@]}" || fail "chezmoi apply failed" "chezmoi apply не удался"
+      say "Downloads applied ✓" "Загрузки применены ✓"
+    else
+      say "Downloads not applied" "Загрузки не применены"
+    fi
+  fi
   if [[ -n $scripts ]]; then
     say "The repo also has scripts that would run as you:" "В репо есть скрипты, которые запустятся от твоего имени:"
-    "$cz" --color=false diff --no-pager --include=scripts | plain || fail "chezmoi diff failed, no script was run" "chezmoi diff упал, скрипты не запущены"
+    show "$(grep -c . <<< "$scripts")" "$cz" --color=false diff --no-pager --use-builtin-diff --include=scripts || fail "chezmoi diff failed, no script was run" "chezmoi diff упал, скрипты не запущены"
     if yes_to "Run these scripts?" "Запустить эти скрипты?"; then
       "$cz" apply --include=scripts || fail "a script failed" "скрипт упал"
       say "Scripts run ✓" "Скрипты выполнены ✓"
@@ -391,10 +448,10 @@ take() {
   [[ $file == "$HOME"/* && ! $file =~ [[:cntrl:]] ]] || fail "not a file in the home folder" "это не файл из домашней папки"
   say "The repo's version of $1 will replace the one here:" "Версия из репо заменит $1 на этом компе:"
   # --recursive=false: a changed folder means its permissions, not the files in it.
-  "$cz" --color=true diff --no-pager --exclude=scripts --recursive=false -- "$file" || fail "chezmoi diff failed, nothing changed" "chezmoi diff упал, ничего не изменено"
+  show 1 "$cz" --color=false diff --no-pager --use-builtin-diff --exclude=scripts,externals --recursive=false -- "$file" || fail "chezmoi diff failed, nothing changed" "chezmoi diff упал, ничего не изменено"
   read -rp "$(say "Replace? The edit made here will be lost. [y/N] " "Заменить? Правка с этого компа пропадёт. [y/N] ")" answer || answer=
   [[ $answer == [yYдД]* ]] || { say "Nothing changed" "Ничего не изменено"; return 0; }
-  "$cz" apply --force --parent-dirs --exclude=scripts --recursive=false -- "$file" || fail "chezmoi apply failed" "chezmoi apply не удался"
+  "$cz" apply --force --parent-dirs --exclude=scripts,externals --recursive=false -- "$file" || fail "chezmoi apply failed" "chezmoi apply не удался"
   say "Done ✓" "Готово ✓"
 }
 

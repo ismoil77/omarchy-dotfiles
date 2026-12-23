@@ -20,7 +20,7 @@ buttons run in a floating terminal, so chezmoi can still ask you things:
 | Button | Key | What it runs |
 |---|---|---|
 | Send | `s` | re-adds the files edited here (`chezmoi re-add -- <those files>`), adds new files in watched folders, asks whether to take files deleted here out of the repo (`chezmoi forget`), commits `sync from <host>`, rebases on the other machine's saves if needed, pushes |
-| Apply | `a` | Fetches the repo, lists the files that will change and applies them on a yes. Template code, AI agent files and scripts from the repo each have their own question, see [What Apply asks](#what-apply-asks) |
+| Apply | `a` | Fetches the repo, lists the files that will change and applies them on a yes. Template code, AI agent files, downloads and scripts from the repo each have their own question, see [What Apply asks](#what-apply-asks) |
 | Changes | `d` | your edits (`chezmoi diff --reverse`), then what came from the repo |
 
 `Enter` runs the stressed button, `r` checks again (the keys work on a Russian layout too). A click on
@@ -89,19 +89,26 @@ the file is skipped with a message, and the popup marks it "shared folder: not s
 
 ## What Apply asks
 
-Up to four questions, each only when there is something to ask about. The default is always no.
+Up to five questions, each only when there is something to ask about. The default is always no.
 
 1. **Code that runs on reading.** chezmoi runs templates, `modify_` scripts and `.chezmoi*` files as
    soon as it reads the repo, even for `chezmoi status`. New code of this kind is shown before it is
    pulled. On a no nothing is pulled, so the popup's background checks cannot run it either. Send asks
    the same when it has to bring in the other computer's saves, and so does "Connect a repo".
-   A submodule's files are not shown, only that there is one.
+   If a template here can use other files of the repo (`include`, `output`, `modify_` scripts), changes
+   to those files are shown too. Submodules are never downloaded: run `git submodule update --init` in
+   the repo yourself if you trust them.
 2. **Files.** The list of what will change.
 3. **AI agent files.** The difference in files that tell an AI agent what to do or what it may run:
    `~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`, `~/.cursor` and similar folders, `CLAUDE.md`,
    `AGENTS.md`, `SKILL.md`, `mcp.json`. The list goes by name, so an agent it does not know is
    treated as an ordinary file.
-4. **Scripts.** Shown in full before they run.
+4. **Downloads.** What `.chezmoiexternal` brings from other places: git repos, archives, files. You see
+   the files with the addresses, not what is behind them, so AI agent files inside are possible. A git
+   repo already downloaded is not refreshed: use `chezmoi apply --refresh-externals` for that.
+5. **Scripts.** Shown in full before they run.
+
+If a preview cannot be shown, Apply stops there without asking.
 
 Code already in your local repo is not asked about again.
 
