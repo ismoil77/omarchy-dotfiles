@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.7
+
+- Everything that comes from the repo is shown and needs a yes before it reaches the local repo, not only templates and the files they use. A template, a chezmoi hook or a link that exists only on this computer could run an updated file of the repo before it was shown. This means one more question in Apply, and in Send when the other computer has sent something.
+
 ## 1.5.6
 
 - The widget no longer downloads submodules. Nobody has seen their files, and chezmoi would run templates in them.
